@@ -59,9 +59,13 @@ A runtime reset was attempted from the base with a requested state of
 velocity `(0.01, -0.02, 0.03)` rad/s. The observed state was
 `position=(2.211, 0.780, 51.468)` m, `velocity=(0.499, -0.500, -8.894)` m/s and
 angular velocity `(0.0078, -0.0197, 0.0266)` rad/s. Debug calls advanced the
-state, so raw runtime reset is not yet a task-grade reset; bounded correction
-and tolerance acceptance remain open. The base save was restored and the game
-left paused.
+state. The observed altitude is outside the declared `80–120 m` envelope, and
+the observed vertical speed is outside the declared `[-8, -3] m/s` envelope;
+this attempt is therefore not acceptable as an episode start. The limitation
+does not justify chasing exact reproduction of the requested `100.0 m` state:
+correction should be limited and best-effort, and acceptance should use the
+observed state inside the envelope. The base save was restored and the game
+left paused. `reset_step_validated` remains `false`.
 
 ## 2026-11-26 — Source-domain transfer sensitivity
 

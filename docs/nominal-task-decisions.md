@@ -66,3 +66,17 @@ The recorded 5% throttle pulse peaked at 12 kN. A linear extrapolation gives abo
 | Simulator and world-model teams | Compare thrust divided by mass, estimated hover throttle at local gravity, and torque divided by principal inertia for each axis. Account for measured delay. | Present the measured cost of keeping the current craft versus limiting main thrust/changing RCS on the craft. The team then records the chosen route before physical recalibration and retraining. |
 
 For context, the pilot wet mass is 1,800 kg. At 1.63 m/s² nominal gravity and 9 kN maximum thrust, its wet hover throttle is approximately 0.326. The corresponding KSP estimate requires wet mass and the actual thrust curve. The task-level thresholds above can be used immediately for offline interface work.
+
+## KSP reset fidelity (2026-11-30)
+
+The project lead accepted that KSP reset is best-effort and will not reproduce a
+requested state exactly. Loading a save or applying a `Debug` state can advance
+universal time and physics, and `SpaceCenter.load` zeroes vessel angular
+velocity; the runtime path sets it after loading. The observed state is
+authoritative and is the episode start. Acceptance is based on the correct
+craft/scene and whether the observed state lies inside the declared
+initial-state envelope, not on exact reproduction of the requested state.
+Requested-versus-observed residuals and reset timing are recorded. If the
+observed state remains outside the envelope after limited best-effort attempts,
+the reset is an infrastructure failure. Named snapshot banks remain available
+for stable fixed starts, but they are not bit-exact either.

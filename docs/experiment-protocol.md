@@ -90,6 +90,7 @@ Coupled parameter changes may be reported as a separate stress test, but they do
 
 - Crashes, timeouts and fuel-exhaustion aborts are task failures.
 - Connection loss, reset failure and tick timeout are infrastructure errors and are logged separately.
+- KSP reset is best-effort; record requested-versus-observed residuals and use the observed state as the episode start. Exact reproduction is not required; an observed state outside the declared initial-state envelope is a reset failure.
 - Do not exclude episodes after seeing their outcome.
 - State the treatment of any infrastructure error before running the experiment; use the same treatment across groups.
 - No results may be claimed without the recorded code revision, config, dataset hash and seed list.

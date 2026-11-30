@@ -125,4 +125,7 @@ dynamics = "rigid_body_6dof"
 # package; a thin gym.Env wrapper is deferred until reward and spaces are fixed.
 step_api = "gymnasium_compatible_core"
 time_source = "simulation_ut"
+# KSP reset is best-effort; the observed state is authoritative. Exact
+# reproduction of the requested state is not required; acceptance is
+# envelope-based and remains unvalidated.
 reset_strategy = "named_snapshot_and_readback"

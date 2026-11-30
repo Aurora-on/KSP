@@ -157,8 +157,9 @@ velocity from the ranges in `configs/mun_landing.toml`; it does not touch KSP.
 base snapshot at runtime and does **not** persist random snapshots. It applies
 the complete state with kRPC `Debug`, records requested versus observed state,
 and uses limited retry correction for position, velocity and attitude/angular
-fallback. `--persist-snapshots` retains the old behavior of saving each state
-as a named KSP snapshot for a fixed-test bank.
+fallback. Correction is best-effort and does not guarantee exact reproduction.
+`--persist-snapshots` retains the old behavior of saving each state as a named
+KSP snapshot for a fixed-test bank.
 
 The two local base assets are identified in `configs/ksp_assets.toml`:
 
@@ -173,6 +174,23 @@ loaded. Persisted snapshots therefore have effective angular velocity zero.
 The runtime path loads the base first and sets angular velocity after the load;
 the observed value is recorded and is still being validated against the S3
 distribution. Do not claim persisted snapshots match that distribution.
+
+### Reset fidelity
+
+KSP reset is best-effort, not an exact state injection. Applying `Debug`
+position and velocity can advance universal time and physics; in the
+2026-11-30 runtime-reset measurement, a requested `100 m` state was observed at
+about `51.47 m`. `SpaceCenter.load` also zeroes angular velocity, and the
+runtime path sets it after loading. Named snapshot loads are more repeatable
+than a raw `Debug` apply, but they are not bit-exact either.
+
+The observed state is always the episode start. Acceptance checks the expected
+craft/scene and whether the observed state lies inside the declared
+initial-state envelope; it does not require `observed == requested`. Record the
+residuals and reset time. A state that remains outside the envelope after the
+allowed best-effort attempts is a reset failure, not a task outcome. Use the
+persisted fixed bank when a comparison needs stable starts, and record the
+observed start actually used.
 
 ```sh
 # Runtime generation: no random snapshot persistence
@@ -191,7 +209,8 @@ distribution. Do not claim persisted snapshots match that distribution.
 
 Generated snapshots and JSON manifests stay outside Git. Use
 `--prefix` to choose a separate fixed bank and `--altitude-offset-m` /
-`--vertical-velocity-offset-m-s` to tune the Debug compensation.
+`--vertical-velocity-offset-m-s` to tune the Debug compensation. These offsets
+are calibration aids, not a guarantee that a requested state is reproduced.
 
 ## Reset mechanism benchmark
 
@@ -209,7 +228,7 @@ apply. It restores the base snapshot and pauses at the end.
 
 This is a measurement harness, not a task reset implementation. The observed
 state is always the source of truth; do not treat a requested `Debug` state as
-the episode start.
+the episode start. Exact reproduction is not a supported acceptance criterion.
 
 ## Public API
 
@@ -242,9 +261,10 @@ the sampled position, velocity, attitude and angular velocity through kRPC
 `Debug`. `ResetInfo.mode` reports `"named_save"` or
 `"runtime_initial_state"`. The observed state is the episode start; Debug calls
 can advance game time, so the requested state is not automatically the observed
-state. Bounded correction and task-grade reset acceptance remain open; the
-initial-state bank script and reset benchmark still record the correction
-experiments.
+state. Correction is best-effort and does not require exact reproduction;
+task-grade acceptance checks the observed state against the declared
+initial-state envelope and remains open. The initial-state bank script and
+reset benchmark still record the correction experiments.
 
 `read_diagnostic_state()` is a live connection check. It reads body-frame
 position/velocity, attitude, angular velocity, mass/inertia, resources and
