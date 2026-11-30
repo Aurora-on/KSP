@@ -13,7 +13,7 @@ import math
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Mapping
@@ -51,7 +51,7 @@ from .frames import (
     transform_target_vector,
 )
 from .geometry import Vector3, quaternion_conjugate, rotate_vector
-from .initial_states import InitialState
+from .initial_states import InitialState, InitialStateEnvelope
 
 if TYPE_CHECKING:  # pragma: no cover - imported lazily at runtime
     import krpc
@@ -1577,11 +1577,28 @@ class KSPEnv:
         started, scene, vessel, loads = self._load_named_save(
             name, timeout_s=timeout_s
         )
+        check = None
+        requested = None
         try:
             if initial_state is None:
                 observation = self.observe()
             else:
                 observation = self._apply_initial_state(initial_state)
+                requested = asdict(initial_state)
+                envelope = InitialStateEnvelope.from_scenario(self._scenario_config())
+                if envelope is not None:
+                    check = envelope.check(observation, initial_state)
+                    if not check.within_envelope:
+                        failed = [
+                            field_name
+                            for field_name, passed in check.checks.items()
+                            if not passed
+                        ]
+                        raise ResetError(
+                            "runtime reset observed state outside the initial-state "
+                            f"envelope: {', '.join(failed)}; "
+                            f"residuals={check.residuals}"
+                        )
             ut_s = float(conn.space_center.ut)
             sample = self._contact_sample(observation, ut_s)
             self._episode = self._initialize_episode(
@@ -1600,6 +1617,8 @@ class KSPEnv:
             vessel_name=vessel.name,
             elapsed_s=time.monotonic() - started,
             mode="runtime_initial_state" if initial_state is not None else "named_save",
+            requested_initial_state=requested,
+            initial_state_check=check.as_dict() if check is not None else None,
         )
 
     # ------------------------------------------------------------------

@@ -192,6 +192,15 @@ allowed best-effort attempts is a reset failure, not a task outcome. Use the
 persisted fixed bank when a comparison needs stable starts, and record the
 observed start actually used.
 
+`KSPEnv.reset(initial_state=...)` returns the check in
+`ResetInfo.initial_state_check` (per-field checks, observed tilt, angular speed
+and requested-versus-observed residuals) and records the request in
+`ResetInfo.requested_initial_state`. It raises `ResetError` if the observed
+state is outside the envelope. The core reset performs one `Debug` application
+and one check; callers that retry must cap their own retry budget.
+Adapter-test profiles with fixed ranges do not define an envelope, so the check
+is skipped there.
+
 ```sh
 # Runtime generation: no random snapshot persistence
 .venv/bin/python scripts/generate_initial_state_bank.py \
@@ -261,7 +270,9 @@ the sampled position, velocity, attitude and angular velocity through kRPC
 `Debug`. `ResetInfo.mode` reports `"named_save"` or
 `"runtime_initial_state"`. The observed state is the episode start; Debug calls
 can advance game time, so the requested state is not automatically the observed
-state. Correction is best-effort and does not require exact reproduction;
+state. Runtime resets also return `requested_initial_state` and
+`initial_state_check`; the latter records the per-field envelope checks and
+residuals. Correction is best-effort and does not require exact reproduction;
 task-grade acceptance checks the observed state against the declared
 initial-state envelope and remains open. The initial-state bank script and
 reset benchmark still record the correction experiments.

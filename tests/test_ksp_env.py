@@ -951,6 +951,7 @@ class StepSequencingTests(unittest.TestCase):
         observation, info = env.reset(save_name="base-save", initial_state=state)
         self.assertEqual(info.mode, "runtime_initial_state")
         self.assertEqual(info.save_name, "base-save")
+        self.assertIsNone(info.initial_state_check)
         self.assertEqual(observation.position_m, (1.0, 2.0, 100.0))
         self.assertEqual(observation.velocity_m_s, (0.5, -0.5, -5.0))
         for actual, expected in zip(
@@ -979,6 +980,65 @@ class StepSequencingTests(unittest.TestCase):
         ):
             self.assertAlmostEqual(actual, expected)
         env.close()
+
+    def test_reset_records_and_enforces_initial_state_envelope(self):
+        def use_task_envelope(env):
+            env.config.raw["scenario"].update(
+                descent_altitude_m=[80.0, 120.0],
+                initial_position_range={"x_m": [-30.0, 30.0], "y_m": [-30.0, 30.0]},
+                initial_velocity_range={
+                    "x_m_s": [-2.0, 2.0],
+                    "y_m_s": [-2.0, 2.0],
+                    "z_m_s": [-8.0, -3.0],
+                },
+                initial_attitude_range={"max_tilt_deg": 12.0},
+                initial_angular_velocity_range={"max_norm_rad_s": 0.05},
+            )
+
+        env, connection = self.make_env()
+        use_task_envelope(env)
+
+        def load(name):
+            self.assertEqual(name, "base-save")
+            connection.krpc.game_state_loads = 2
+
+        connection.space_center.load = load
+        state = InitialState(
+            clearance_m=100.0,
+            position_m=(1.0, 2.0, 100.0),
+            velocity_m_s=(0.5, -0.5, -5.0),
+            body_z_direction=(0.0, 0.0, 1.0),
+            roll_deg=30.0,
+            angular_velocity_rad_s=(0.01, -0.02, 0.03),
+        )
+        observation, info = env.reset(save_name="base-save", initial_state=state)
+        self.assertEqual(observation.position_m, (1.0, 2.0, 100.0))
+        self.assertIsNotNone(info.initial_state_check)
+        self.assertTrue(info.initial_state_check["within_envelope"])
+        self.assertEqual(info.requested_initial_state["clearance_m"], 100.0)
+        self.assertEqual(info.initial_state_check["residuals"]["clearance_m"], 0.0)
+
+        outside_env, outside_connection = self.make_env()
+        use_task_envelope(outside_env)
+
+        def outside_load(name):
+            self.assertEqual(name, "base-save")
+            outside_connection.krpc.game_state_loads = 2
+
+        outside_connection.space_center.load = outside_load
+        outside = InitialState(
+            clearance_m=50.0,
+            position_m=(0.0, 0.0, 50.0),
+            velocity_m_s=(0.0, 0.0, -9.0),
+            body_z_direction=(0.0, 0.0, 1.0),
+            roll_deg=0.0,
+            angular_velocity_rad_s=(0.0, 0.0, 0.0),
+        )
+        with self.assertRaises(ResetError) as error:
+            outside_env.reset(save_name="base-save", initial_state=outside)
+        self.assertIn("outside the initial-state envelope", str(error.exception))
+        self.assertIn("clearance", str(error.exception))
+        self.assertIn("velocity_z", str(error.exception))
 
     def test_reset_runtime_initial_state_requires_a_base_save(self):
         env, connection = self.make_env()
