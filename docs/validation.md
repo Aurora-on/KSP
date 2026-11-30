@@ -150,6 +150,31 @@ components from observed error. If the observed attitude or angular speed is
 still outside the envelope it retries with a vertical fallback and zero angular
 velocity; the recorded observed state remains the source of truth.
 
+## 2026-11-30 — Dual base assets and runtime initial-state smoke test
+
+The two-stage and Apollo-like landers now have one local base snapshot each:
+`Mun landing-candidate-140p5-100m-legs` and
+`Mun landing-apollo-candidate-140p5-100m-legs`. Actual saves and craft files
+remain outside Git; `configs/ksp_assets.toml` records their hashes and observed
+states. The Apollo base was created at the candidate target with four deployed
+legs, 1,700 kg of LF+OX fuel and an observed surface altitude of 86.553 m; its
+SHA-256 is
+`82d5e9305db9005daedc2916e9efa5dd387b56db16fcc2ef15fd3cc9cfb54088`.
+
+A three-state runtime smoke test used no random snapshot persistence. All three
+states landed in the 80–120 m envelope (87.83, 86.12 and 101.63 m), with four
+deployed legs. A two-state Apollo smoke test also stayed in the envelope
+(87.81 and 85.35 m), with four deployed legs and 1,700 kg fuel. The runtime path
+applies the state after loading the base, so the sampled angular velocity was
+nonzero at the start; the observed vectors are recorded in
+`reports/runtime-initial-state-check-v2.json` and
+`reports/runtime-apollo-initial-state-check.json`. This verifies the runtime
+generation path, not the angular distribution or reset acceptance.
+
+The legacy `--persist-snapshots` mode was also exercised once; it still writes a
+named fixed-test snapshot. Persisted snapshots continue to load with effective
+angular velocity zero. The three readiness flags remain `false`.
+
 ## 2026-11-26 — Reset mechanism benchmark
 
 A five-repeat comparison measured named-save loads against an in-memory kRPC
@@ -206,10 +231,10 @@ provisional contact/stability state. Offline tests use a fake kRPC transport:
 the 10 Hz case advances five 0.02 s ticks, records `dt_s = 0.1`, detects the
 first `landed` transition, takes impact metrics from the preceding airborne
 sample, completes a stable window, and classifies unsafe contact, liftoff,
-timeout and vessel loss. The kRPC-enabled `.venv` root suite ran 61 cases with
+timeout and vessel loss. The kRPC-enabled `.venv` root suite ran 63 cases with
 two opt-in live checks skipped; an interpreter without kRPC also skips the
 thirteen step/snapshot cases. The simulator suite passed 61 with one skip and
-the agent suite passed 97 with one skip.
+the agent suite passed 111 with one skip.
 
 The live kRPC server was started after the offline work. `KSP_LIVE_RESET_STEP=1`
 with `configs/ksp_mun_test.toml` passed: `SpaceCenter.load("Mun landing 1")`
