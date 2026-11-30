@@ -21,7 +21,7 @@ World Models for Lunar Landing in Kerbal Space Program
 - `ksp_env/` 支持单帧诊断、按游戏时间保持动作、逐帧触地遥测、临时接触/稳定状态和 debug 低空快照创建；正式任务仍需飞船、clearance/frame 和存档标定。[KSP 环境接口](docs/ksp-env.md)
 - Python 3.12–3.14 环境配置，固定版本的 NumPy、SciPy、Gymnasium、PyTorch、Matplotlib。
 - 完全离线的依赖、CPU/MPS 运算和本地插件文件检查。
-- Mun 任务定性契约：固定 nominal 着陆器、重力和平坦站点，随机初始位置/速度/姿态，RCS + 主发动机控制，5 s 稳定性窗口；初态分布、10 Hz 控制、90 s 时限、触地上限和 5 m 靶区已冻结，飞船、clearance/frame 和存档待定；target 坐标已记录。
+- Mun 任务定性契约：固定重力和平坦站点，随机初始位置/速度/姿态，RCS + 主发动机控制，5 s 稳定性窗口；初态分布、10 Hz 控制、90 s 时限、触地上限和 5 m 靶区已冻结。两级着陆器和 Apollo-like 飞船保留为候选，各有一个本地基础快照；clearance/frame、正式存档和飞船最终选择待定，target 坐标已记录。
 - 2×2 预训练/想象实验协议、RQ1–RQ3 评估口径、OOD 与数据预算规范。
 - GitHub Actions 在 Python 3.12 和 3.14 上检查语法、离线诊断和模拟器，并用固定版本的 CPU PyTorch 验证智能体安装与测试。
 
@@ -83,7 +83,7 @@ uv pip install --python .venv/bin/python \
 
 ```text
 agent/         模拟器回放、确定性世界模型、RSSM 对照与开环诊断
-configs/       Mun 任务契约（任务数值已冻结，飞船与 clearance/frame 待测）与 adapter 测试配置（非任务）
+configs/       Mun 任务契约、候选本地资产 manifest 与 adapter 测试配置
 docs/          proposal 对照、任务契约、实验协议、环境要求、验证记录与开发顺序
 ksp_env/       可导入的 KSP 环境接口（连接、观测、动作、控制周期、接触状态、debug 快照）
 requirements/  直接依赖、开发依赖、本机完整版本快照
