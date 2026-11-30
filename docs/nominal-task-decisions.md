@@ -20,6 +20,16 @@ integration. The normative target is recorded as latitude 0°, longitude
 140.5°, altitude 0 m. The target local frame, site elevation convention and
 clearance reference remain open.
 
+## Dual candidate craft and base assets (2026-11-30)
+
+The two-stage lander and Apollo-like lander are both retained as integration
+candidates. Each has one local descent base snapshot:
+`Mun landing-candidate-140p5-100m-legs` and
+`Mun landing-apollo-candidate-140p5-100m-legs`. Actual save and craft files
+are not committed; `configs/ksp_assets.toml` records their names and hashes.
+Random initial states are generated from a base at runtime and are not
+persisted. Named snapshots remain available only for fixed-test banks.
+
 ## Main-engine fuel observation (2026-11-26)
 
 The project lead decided that `main_engine_fuel` is the total mass of the

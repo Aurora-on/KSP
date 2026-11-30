@@ -145,30 +145,44 @@ The frozen distribution sampler lives in `ksp_env/initial_states.py`. It
 samples position, velocity, thrust-axis direction, roll and body angular
 velocity from the ranges in `configs/mun_landing.toml`; it does not touch KSP.
 
-`scripts/generate_initial_state_bank.py` applies sampled states to a base
-snapshot with kRPC `Debug`, saves named snapshots, reloads them and records
-requested versus observed state. Debug calls advance physics while setting a
-state, so the script uses an altitude offset and limited retry correction for
-position, velocity and attitude/angular fallback; the observed state is what
-the bank records. A successful run still means only
-that the generation module works. It does not prove the distribution or reset
-acceptance.
+`scripts/generate_initial_state_bank.py` by default applies sampled states to a
+base snapshot at runtime and does **not** persist random snapshots. It applies
+the complete state with kRPC `Debug`, records requested versus observed state,
+and uses limited retry correction for position, velocity and attitude/angular
+fallback. `--persist-snapshots` retains the old behavior of saving each state
+as a named KSP snapshot for a fixed-test bank.
+
+The two local base assets are identified in `configs/ksp_assets.toml`:
+
+- original two-stage lander: `Mun landing-candidate-140p5-100m-legs`
+- Apollo-like lander: `Mun landing-apollo-candidate-140p5-100m-legs`
+
+Actual `.sfs` and `.craft` files are not committed. Keep them locally or in an
+external backup; the manifest records names and hashes.
 
 KSP currently resets the vessel's angular velocity to zero when a save is
-loaded. A snapshot's requested angular velocity is therefore not retained. The
-bank records the zero observed value and treats this as KSP-specific behavior
-for now; it is not a match to the S3 angular-velocity distribution.
+loaded. Persisted snapshots therefore have effective angular velocity zero.
+The runtime path loads the base first and sets angular velocity after the load;
+the observed value is recorded and is still being validated against the S3
+distribution. Do not claim persisted snapshots match that distribution.
 
 ```sh
+# Runtime generation: no random snapshot persistence
+.venv/bin/python scripts/generate_initial_state_bank.py \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
+  --count 5 --seed 33 \
+  --output reports/runtime-initial-state-check.json
+
+# Fixed-test bank: persist named snapshots
 .venv/bin/python scripts/generate_initial_state_bank.py \
   --base-save "Mun landing-candidate-140p5-100m-legs" \
   --save-dir "/path/to/saves/Munar landing" \
-  --count 5 --seed 33 \
+  --persist-snapshots --count 5 --seed 33 \
   --output reports/initial-state-bank.json
 ```
 
-Generated snapshots and the JSON manifest stay outside Git. Use
-`--prefix` to choose a separate bank and `--altitude-offset-m` /
+Generated snapshots and JSON manifests stay outside Git. Use
+`--prefix` to choose a separate fixed bank and `--altitude-offset-m` /
 `--vertical-velocity-offset-m-s` to tune the Debug compensation.
 
 ## Reset mechanism benchmark
