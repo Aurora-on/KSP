@@ -198,7 +198,7 @@ def probe_engine(conn, vessel, throttle: float, ticks: int) -> dict:
     }
 
 
-def probe_rcs(conn, vessel, axis: str, magnitude: float, ticks: int) -> dict:
+def probe_rcs(conn, vessel, axis: str, magnitude: float, ticks: int, env: KSPEnv) -> dict:
     rcs_parts = list(vessel.parts.rcs)
     if not rcs_parts:
         return {"skipped": "no RCS parts on the vessel"}
@@ -207,6 +207,8 @@ def probe_rcs(conn, vessel, axis: str, magnitude: float, ticks: int) -> dict:
 
     frame = vessel.orbit.body.non_rotating_reference_frame
     before = _vector(vessel.angular_velocity(frame))
+    body_to_task = env._body_to_task_reflection()
+    before_task = env._body_angular_velocity(vessel, body_to_task)
     propellant_names = sorted(
         {
             name
@@ -243,6 +245,9 @@ def probe_rcs(conn, vessel, axis: str, magnitude: float, ticks: int) -> dict:
                 {
                     "input": float(getattr(control, axis)),
                     "angular_velocity_rad_s": velocity,
+                    "task_angular_velocity_rad_s": env._body_angular_velocity(
+                        vessel, body_to_task
+                    ),
                     "magnitude_rad_s": _norm(velocity),
                 }
             )
@@ -255,6 +260,9 @@ def probe_rcs(conn, vessel, axis: str, magnitude: float, ticks: int) -> dict:
                 {
                     "input": float(getattr(control, axis)),
                     "angular_velocity_rad_s": velocity,
+                    "task_angular_velocity_rad_s": env._body_angular_velocity(
+                        vessel, body_to_task
+                    ),
                     "magnitude_rad_s": _norm(velocity),
                 }
             )
@@ -264,6 +272,7 @@ def probe_rcs(conn, vessel, axis: str, magnitude: float, ticks: int) -> dict:
         during_zero = _vector(vessel.angular_velocity(frame))
 
     after = _vector(vessel.angular_velocity(frame))
+    after_task = env._body_angular_velocity(vessel, body_to_task)
     after_resources = {
         name: float(vessel.resources.amount(name)) for name in propellant_names
     }
@@ -280,6 +289,8 @@ def probe_rcs(conn, vessel, axis: str, magnitude: float, ticks: int) -> dict:
         "command": magnitude,
         "ticks": ticks,
         "before_angular_velocity_rad_s": before,
+        "before_task_angular_velocity_rad_s": before_task,
+        "after_task_angular_velocity_rad_s": after_task,
         "pulse_samples": samples,
         "counter_pulse_samples": counter_samples,
         "after_zero_angular_velocity_rad_s": during_zero,
@@ -336,6 +347,8 @@ def main() -> int:
         "rcs": {},
         "rcs_total_resource_delta": {},
         "restored_control": None,
+        "paused_before": None,
+        "paused_after": None,
     }
 
     try:
@@ -347,7 +360,9 @@ def main() -> int:
     try:
         conn = env.connection
         scene = _enum_name(conn.krpc.game_scene)
+        was_paused = bool(conn.krpc.paused)
         report["scene"] = scene
+        report["paused_before"] = was_paused
         if scene != "flight":
             print(f"NOT_READY: Flight scene required, current scene is {scene}", file=sys.stderr)
             return 2
@@ -370,8 +385,10 @@ def main() -> int:
 
         if not args.execute:
             print("dry run: no control commands sent; pass --execute to probe")
+            report["paused_after"] = bool(conn.krpc.paused)
             return 0
 
+        conn.krpc.paused = False
         active_before = sum(1 for engine in vessel.parts.engines if engine.active)
         if args.stage_once and active_before == 0:
             print("staging once to activate the next stage...")
@@ -402,7 +419,9 @@ def main() -> int:
 
             for axis in axes:
                 print(f"RCS {axis} probe...")
-                result = probe_rcs(conn, vessel, axis, args.rcs_input, args.rcs_ticks)
+                result = probe_rcs(
+                    conn, vessel, axis, args.rcs_input, args.rcs_ticks, env
+                )
                 report["rcs"][axis] = result
                 if "skipped" in result:
                     print(f"  skipped: {result['skipped']}")
@@ -422,6 +441,9 @@ def main() -> int:
                 print(f"Monopropellant consumed: {-rcs_total['MonoPropellant']:.6f} units")
         finally:
             _restore(control, snapshot)
+            if args.execute:
+                conn.krpc.paused = was_paused
+            report["paused_after"] = bool(conn.krpc.paused)
             report["restored_control"] = {
                 "throttle": float(control.throttle),
                 "rcs": bool(control.rcs),

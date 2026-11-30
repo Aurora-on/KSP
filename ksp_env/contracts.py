@@ -245,6 +245,37 @@ class Action:
             )
         return cls(**dict(zip(names, values, strict=True)))
 
+    @classmethod
+    def from_simulator_vector(
+        cls, values: tuple[float, float, float, float] | list[float]
+    ) -> "Action":
+        """Map the simulator's ``[throttle, rcs_x, rcs_y, rcs_z]`` action.
+
+        The mapping was measured on the Apollo-like candidate: positive
+        ``rcs_pitch`` produces task-body +X angular acceleration, ``rcs_yaw``
+        produces +Y and ``rcs_roll`` produces +Z.  Revalidate this mapping
+        after a final craft or control-configuration change.
+        """
+
+        if not isinstance(values, (tuple, list)) or len(values) != 4:
+            raise ValueError("simulator action must contain four numbers")
+        return cls(
+            main_engine_throttle=values[0],
+            rcs_pitch=values[1],
+            rcs_yaw=values[2],
+            rcs_roll=values[3],
+        )
+
+    def as_simulator_vector(self) -> tuple[float, float, float, float]:
+        """Return the measured ``[throttle, rcs_x, rcs_y, rcs_z]`` mapping."""
+
+        return (
+            self.main_engine_throttle,
+            self.rcs_pitch,
+            self.rcs_yaw,
+            self.rcs_roll,
+        )
+
 
 @dataclass(frozen=True)
 class StepResult:

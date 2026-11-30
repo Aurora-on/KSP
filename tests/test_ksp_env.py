@@ -165,6 +165,16 @@ class ContractTests(unittest.TestCase):
             ("position", "velocity", "attitude_quaternion", "angular_velocity", "main_engine_fuel"),
         )
 
+    def test_simulator_action_mapping_matches_measured_apollo_axes(self):
+        action = Action.from_simulator_vector((0.25, 0.1, -0.2, 0.3))
+        self.assertAlmostEqual(action.main_engine_throttle, 0.25)
+        self.assertAlmostEqual(action.rcs_pitch, 0.1)
+        self.assertAlmostEqual(action.rcs_yaw, -0.2)
+        self.assertAlmostEqual(action.rcs_roll, 0.3)
+        self.assertEqual(action.as_simulator_vector(), (0.25, 0.1, -0.2, 0.3))
+        with self.assertRaises(ValueError):
+            Action.from_simulator_vector((0.0, 0.0, 0.0))
+
     def test_action_from_vector_requires_explicit_order(self):
         action = Action.from_vector(
             (0.25, 0.1, -0.2, 0.3),

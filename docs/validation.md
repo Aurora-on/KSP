@@ -2,6 +2,28 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-11-30 — Apollo-like action-axis calibration
+
+The Apollo-like base was unpaused for reversible control probes and then restored
+to the base and paused. The main engine at throttle `0.05` produced
+`3000.0` N, `-0.0889` kg of propellant per 0.1 s and showed a one-physics-tick
+throttle delay: the first sample after the command still had zero thrust.
+
+RCS pulses used input `0.5` for 10 physics ticks. After mapping the KSP body
+rate through the task reflection, the mean angular acceleration per normalized
+input was:
+
+| KSP command | task-body axis | measured acceleration |
+| --- | --- | --- |
+| `pitch +` | +X | 0.715 rad/s² |
+| `yaw +` | +Y | 0.609 rad/s² |
+| `roll +` | +Z | 0.446 rad/s² |
+
+Cross-axis components were below 0.034 rad/s². The measured mapping is therefore
+positive identity for the Apollo-like candidate: simulator `rcs_x/y/z` map to
+KSP `pitch/yaw/roll`. This must be revalidated after a final craft or control
+configuration change.
+
 ## 2026-11-30 — KSP interface consistency check
 
 The current Apollo-like base was inspected read-only and left paused. The
