@@ -185,12 +185,13 @@ runtime path sets it after loading. Named snapshot loads are more repeatable
 than a raw `Debug` apply, but they are not bit-exact either.
 
 The observed state is always the episode start. Acceptance checks the expected
-craft/scene and whether the observed state lies inside the declared
+Flight scene and whether the observed state lies inside the declared
 initial-state envelope; it does not require `observed == requested`. Record the
 residuals and reset time. A state that remains outside the envelope after the
 allowed best-effort attempts is a reset failure, not a task outcome. Use the
 persisted fixed bank when a comparison needs stable starts, and record the
-observed start actually used.
+observed start actually used. Final craft-identity checking remains pending a
+frozen craft name.
 
 `KSPEnv.reset(initial_state=...)` returns the check in
 `ResetInfo.initial_state_check` (per-field checks, observed tilt, angular speed

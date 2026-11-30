@@ -54,7 +54,7 @@ Gains and throttle delay remain actuator-calibration data, not part of the 4-wid
 
 - Reset loads a named save/snapshot and checks `game_state_loads`. `SpaceCenter.can_save` describes saving, not loading; it must not block a load.
 - KSP reset is best-effort: loading or applying a `Debug` state can advance universal time and physics, so the requested and observed states can differ. The observed state is authoritative and is the episode start.
-- Acceptance requires the correct craft/scene and an observed state inside the declared initial-state envelope. Exact reproduction of the requested state is not required. Record requested-versus-observed residuals and reset timing. The exact save name, snapshot hash and numeric acceptance margin remain **TBD**.
+- Acceptance requires the expected Flight scene and a usable vessel; once the final craft is frozen, it also requires the expected craft identity. The observed state must be inside the declared initial-state envelope. Exact reproduction of the requested state is not required. Record requested-versus-observed residuals and reset timing. The exact save name, snapshot hash, craft identity and numeric acceptance margin remain **TBD**.
 - Stepping uses kRPC 0.7 `hold_tick`, `next_tick` and `release_tick`. For consecutive task transitions, read the first observation and issue actions inside a control session. The adapter holds the physics tick across policy decisions and releases it on session exit. Standalone steps release their own hold. [Adapter API](ksp-env.md#stepping-by-game-time)
 - Record the actual universal-time delta for every step and compare it with the intended action interval.
 - Do not wait for streams while holding a tick. Use measured timing to detect hold timeouts.
