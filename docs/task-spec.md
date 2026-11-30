@@ -1,5 +1,7 @@
 # Mun landing task contract
 
+Current values and readiness flags live in [`configs/mun_landing.toml`](../configs/mun_landing.toml). Decisions and evidence are kept in the [decision log](nominal-task-decisions.md) and [validation record](validation.md); current status is in [status.md](status.md).
+
 The team adopted the qualitative Mun task on 2026-11-17 and froze its nominal initial-state distribution, timing, observation fields and safety limits on 2026-11-25. The target point is recorded as latitude 0°, longitude 140.5°, altitude 0 m; craft calibration, the local frame/clearance reference and KSP landing acceptance are still being completed. [Decision record](nominal-task-decisions.md)
 
 The KSP adapter and the fast pretraining simulator MUST expose the same observation, action, timing and episode semantics. `configs/mun_landing.toml` mirrors the machine-readable subset of this contract; when the two disagree, this document and the config MUST be reconciled before an experiment is run.

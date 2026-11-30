@@ -1,5 +1,7 @@
 # Nominal Mun descent decisions
 
+This is an append-only decision log. Current task values live in [`configs/mun_landing.toml`](../configs/mun_landing.toml); measurements live in [`validation.md`](validation.md); current readiness is in [`status.md`](status.md).
+
 On 2026-11-25 the project lead approved the S3 task values for nominal KSP descent. The KSP integration group will identify a flat site, supply its measured coordinates and clearance reference, and provide a reproducible descent save. The team will choose how to reconcile the craft and simulator **after measuring the craft**. The orbit test save and its sub-satellite coordinates identify the probe used to collect existing evidence. The authoritative fields are in the [shared task configuration](../configs/mun_landing.toml).
 
 ## Candidate craft and site for measurement (2026-11-25; site updated 2026-11-26)

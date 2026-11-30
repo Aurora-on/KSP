@@ -1,5 +1,7 @@
 # Environment requirements
 
+Current task/readiness status is in [`status.md`](status.md); this page defines environment requirements and checks.
+
 ## Runtime
 
 | Component | Selected version / requirement | Purpose |

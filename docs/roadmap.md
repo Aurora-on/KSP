@@ -1,5 +1,7 @@
 # Development order
 
+Current status is tracked in [`status.md`](status.md); this page defines sequence and acceptance gates.
+
 The final proposal fixes the qualitative task and the 2x2 comparison. The [2026-11-25 decisions](nominal-task-decisions.md) fix the initial-state distribution, timing, safety limits and target radius. The target coordinate is recorded; craft, clearance and experiment budgets remain open. Do not start comparison runs until `docs/task-spec.md`, `docs/experiment-protocol.md` and `configs/mun_landing.toml` agree and no required numeric field is still `TBD`.
 
 The standalone 6DOF simulator is now available in [`simulator/`](../simulator/README.md), including a scripted controller, repeatable resets, tests and evaluation tools. Its repository default uses the agreed 5 s stability window. The shared task now adopts the S3 distribution and safety settings. Vehicle dynamics and contact parameters still require KSP measurements. See the [integration record](../simulator/docs/REPOSITORY_INTEGRATION.md) for remaining action, coordinate and metric differences.

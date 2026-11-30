@@ -1,5 +1,7 @@
 # 分组待办
 
+当前状态以 [`status.md`](status.md) 为准；任务数值以 [`configs/mun_landing.toml`](../configs/mun_landing.toml) 为准。本页只维护工作项和依赖，不重复维护状态表。
+
 - 日期：2026-11-25
 - 基线：`main` 在 `52b8913`（PR #7 合并后）
 - 范围：把主方法在 KSP 上跑通所需的工作。2×2 分组对比、RQ1/RQ2 和 RSSM 等对照实验不在本清单内；RQ3 泛化评估需要先确定扰动范围，也未列入。

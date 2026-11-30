@@ -1,5 +1,7 @@
 # Proposal interpretation
 
+This is a historical reading of the proposal, not the current implementation status. Use [`status.md`](status.md), [`task-spec.md`](task-spec.md) and [`configs/mun_landing.toml`](../configs/mun_landing.toml) for current values.
+
 Source: `KSP_World_Model_Proposal_final.pptx`, nine slides, reviewed 2026-11-17. The deck binary is kept locally under `downloads/proposals/` (gitignored), and its SHA-256 is recorded in `proposal-source.json`. The earlier four-slide `开题1.pptx` and its SHA-256 remain recorded there as the superseded source.
 
 This document records what the final proposal decides and what it leaves open. The normative task details are in [task-spec.md](task-spec.md), the controlled comparison is in [experiment-protocol.md](experiment-protocol.md), and the machine-readable subset is in `configs/mun_landing.toml`.

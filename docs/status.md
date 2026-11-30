@@ -1,0 +1,46 @@
+# Current status
+
+Last reviewed: 2026-11-30
+
+This page is the single current-status entry point. It does not replace the
+task contract, decision log or validation record. Follow the
+[documentation map](doc-map.md) when editing another document.
+
+## Task
+
+- Normative task: [Mun landing](task-spec.md)
+- Machine-readable values and readiness flags:
+  [`configs/mun_landing.toml`](../configs/mun_landing.toml)
+- Recorded target: latitude 0°, longitude 140.5°, altitude 0 m
+- Readiness:
+
+```text
+initial_state_ready:     false
+success_thresholds_ready: false
+reset_step_validated:    false
+```
+
+## KSP integration
+
+- Candidate craft: two-stage lander and Apollo-like lander under evaluation.
+- Each candidate is tracked with a local descent base snapshot; actual KSP
+  saves and craft files are **not** in Git.
+- Initial-state tooling is under development. The existing fixed-test snapshot
+  path remains available; runtime generation is documented separately in
+  [ksp-env.md](ksp-env.md).
+- KSP load resets vessel angular velocity to zero. Persisted snapshots therefore
+  start with effective zero angular velocity; this is a documented KSP-specific
+  behavior, not a match to the S3 angular-velocity distribution.
+- KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
+- Measurements and evidence: [validation.md](validation.md)
+
+## Open blockers
+
+- Final craft choice and measured craft parameters.
+- Target local frame and clearance reference.
+- RCS axis mapping, throttle delay and actuator calibration.
+- Repeatable reset acceptance and fixed held-out bank.
+- KSP task-level safe landing under the frozen contract.
+
+Work items and dependencies: [todo.md](todo.md)  
+Development order: [roadmap.md](roadmap.md)
