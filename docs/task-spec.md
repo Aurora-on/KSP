@@ -2,14 +2,14 @@
 
 Current values and readiness flags live in [`configs/mun_landing.toml`](../configs/mun_landing.toml). Decisions and evidence are kept in the [decision log](nominal-task-decisions.md) and [validation record](validation.md); current status is in [status.md](status.md).
 
-The team adopted the qualitative Mun task on 2026-11-17 and froze its nominal initial-state distribution, timing, observation fields and safety limits on 2026-11-25. The target point is recorded as latitude 0°, longitude 140.5°, altitude 0 m; craft calibration, the local frame/clearance reference and KSP landing acceptance are still being completed. [Decision record](nominal-task-decisions.md)
+The team adopted the qualitative Mun task on 2026-11-17 and froze its nominal initial-state distribution, timing, observation fields and safety limits on 2026-11-25. The current target value is in [`configs/mun_landing.toml`](../configs/mun_landing.toml); craft calibration, the local frame/clearance reference and KSP landing acceptance are still being completed. [Decision record](nominal-task-decisions.md)
 
 The KSP adapter and the fast pretraining simulator MUST expose the same observation, action, timing and episode semantics. `configs/mun_landing.toml` mirrors the machine-readable subset of this contract; when the two disagree, this document and the config MUST be reconciled before an experiment is run.
 
 ## 1. Nominal scenario
 
 - Target body: Mun.
-- Target site: flat surface at latitude 0°, longitude 140.5°, altitude 0 m. The local frame, clearance reference and site elevation convention are **TBD**.
+- Target site: flat surface. The current target coordinate is in the config; the local frame, clearance reference and site elevation convention are **TBD**.
 - Lander: one fixed nominal craft. Mass, inertia tensor, engine and RCS properties are **TBD**.
 - Gravity: fixed nominal Mun gravity. OOD gravity is an evaluation condition, not the nominal task.
 - Initialization: randomize initial position, velocity and attitude for every training and evaluation method. Use the S3 distribution for target-relative position, velocity, attitude and body angular velocity. Its support and sampling law are recorded in the [decision table](nominal-task-decisions.md).

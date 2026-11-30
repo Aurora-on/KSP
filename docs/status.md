@@ -11,14 +11,7 @@ task contract, decision log or validation record. Follow the
 - Normative task: [Mun landing](task-spec.md)
 - Machine-readable values and readiness flags:
   [`configs/mun_landing.toml`](../configs/mun_landing.toml)
-- Recorded target: latitude 0°, longitude 140.5°, altitude 0 m
-- Readiness:
-
-```text
-initial_state_ready:     false
-success_thresholds_ready: false
-reset_step_validated:    false
-```
+- Recorded target and readiness flags: [`configs/mun_landing.toml`](../configs/mun_landing.toml)
 
 ## KSP integration
 

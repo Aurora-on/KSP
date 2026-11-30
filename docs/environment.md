@@ -86,13 +86,8 @@ Debug APIs may help build/reset scenarios. Freeze the intended physical variant 
 | API deployment of stock-derived test craft to Kerbin launchpad | Passed on 2026-11-06 |
 | 10 s / 50 telemetry samples; lights toggle/readback/restoration | Passed on 2026-11-06 and 2026-11-18 |
 | Scientific Python and training host | PyTorch CPU training completed on an Apple M5. Windows/WSL2 hosted the live kRPC checks. [Validation record](validation.md) |
-| KSP adapter mechanics (`ksp_env/`) | Observation, named-save reset and a 10 Hz zero-action step passed live on the Mun orbit test profile. Provisional contact state is also exercised live on a synthetic 10 m debug snapshot; task-level touchdown detection still awaits an accepted descent initial-state library. [Adapter test profiles](ksp-env.md#adapter-test-profiles) |
-| Debug low-altitude snapshot | `create_initial_save` saved a 10.05 m state with `can_save=False`, reloaded it, and measured task-frame tilt 0.0014°. Zero-throttle contact was detected live and classified as crash. Synthetic test only. [Snapshot validation](validation.md) |
-| Shared Mun landing task | Qualitative contract adopted 2026-11-17. The 2026-11-25 decision freezes initial-state ranges, timing, safety limits and target radius. The target coordinate is recorded; descent save, clearance reference and vehicle calibration remain open. [Task contract](task-spec.md) |
-| KSP powered descent | Descent snapshot, repeatable task reset, control-interval step and landing criteria await task-level validation. [Shared configuration](../configs/mun_landing.toml) |
-| Standalone simulator pretraining | The S1 deterministic world model passed all four required gates on 50 held-out episodes. In the S2 vertical diagnostic, the clone and online policy each landed safely on 100/100 validation starts. [S1 and S2 results](validation.md) |
-| Revised S3 nominal simulator policy | All three seeds achieved 100/100 safe landings at each of 13 online validations and 100/100 safe in-target at iteration 24. Validation selected seed 33, iteration 22, which scored 100/100 safe in-target on the fixed simulator test. The three iteration-24 timeout results belong to the superseded November 24 recipe. [Revised results](validation.md#complete-training-runs) · [Earlier training curves](validation.md#validation-across-the-fixed-24-cycle-budget) |
-| KSP policy transfer and RQ1–RQ3 | Zero-shot landing and adaptation in KSP, the proposed 2×2 comparison, and frozen-policy physical generalization experiments remain pending. [Experiment protocol](experiment-protocol.md) |
+| Task, adapter, simulator and KSP acceptance | See [current status](status.md) and [validation record](validation.md); do not duplicate status here. |
+
 
 The 2026-11-06 and 2026-11-18 launchpad evidence establishes the control
 transport, not task-level lunar-landing readiness. KSP is not automatically

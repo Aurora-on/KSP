@@ -3,7 +3,7 @@ World Models for Lunar Landing in Kerbal Space Program
 
 世界模型课程项目，目标是在 **Mun 动力下降着陆**任务中研究预训练、想象中的策略更新和物理参数泛化。仓库包含独立六自由度模拟器、任务约定和 KSP 诊断工具。
 
-当前状态见 [`docs/status.md`](docs/status.md)，文档职责和修改入口见 [`docs/doc-map.md`](docs/doc-map.md)。确定性世界模型已在 50 个留出模拟器回合上通过 S1 的四项硬门槛，15 步开环位置误差为 0.089 m，终止前 15 步回报在 47/50 个回合达标。S2 的行为克隆策略和经一轮想象更新的策略，在固定的 100 个垂直初态上均全部安全着陆，平均耗料分别为 29.80 kg 和 23.92 kg。修订后的 S3 配方在三个种子的全部验证点均取得 100/100 安全着陆，第 24 轮均为 100/100 安全入靶。按验证集选出的种子 33 第 22 轮策略在固定测试上取得 100/100 安全入靶，原始平均回报 93.447，仅做行为克隆为 92.104。KSP 着陆环境对齐仍待完成。[模拟器验证记录](docs/validation.md)
+当前状态见 [`docs/status.md`](docs/status.md)，文档职责和修改入口见 [`docs/doc-map.md`](docs/doc-map.md)。模拟器结果、KSP 证据和任务校准细节分别记录在[验证记录](docs/validation.md)、[任务契约](docs/task-spec.md)和[环境接口](docs/ksp-env.md)。
 
 ## Proposal 对应的研究问题
 
@@ -25,7 +25,7 @@ World Models for Lunar Landing in Kerbal Space Program
 - 2×2 预训练/想象实验协议、RQ1–RQ3 评估口径、OOD 与数据预算规范。
 - GitHub Actions 在 Python 3.12 和 3.14 上检查语法、离线诊断和模拟器，并用固定版本的 CPU PyTorch 验证智能体安装与测试。
 
-2026-11-06 已在本机验证发射台 RPC、连续遥测和可恢复灯光控制；2026-11-17 记录 final proposal 的任务定性决策与实验协议。模拟器的独立验收见 [模拟器验证说明](simulator/docs/VALIDATION.md)，既有 KSP 证据见 [验证记录](docs/validation.md)。**Mun 动力下降场景、任务级 reset/step、有实测依据的接触与安全判定、两端接口校准及 KSP 适配仍待完成。** 团队已冻结初态分布、10 Hz 控制、90 s 时限、触地上限和 5 m 靶区。[任务数值决议](docs/nominal-task-decisions.md)；动作顺序、轴映射和精度指标差异见 [仓库接入说明](simulator/docs/REPOSITORY_INTEGRATION.md)。
+历史运行和当前阻塞见[验证记录](docs/validation.md)与[当前状态](docs/status.md)。模拟器、KSP 任务和接口的验收边界以各自文档为准。
 
 ## 快速开始
 

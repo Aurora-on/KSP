@@ -57,12 +57,11 @@ Two non-task profiles exercise the live adapter:
 - `configs/ksp_adapter_test.toml`: Kerbin launchpad save file `persistent`,
   target at the launchpad.
 - `configs/ksp_mun_test.toml`: Mun orbit save file `Mun landing 1`, target at
-  the accepted candidate equatorial point, latitude 0°, longitude 140.5°.
+  the candidate equatorial point recorded in the config.
 
 Both are explicitly marked `status = "adapter_test_only"` and keep
-`initial_state_ready`, `success_thresholds_ready` and
-`reset_step_validated` false. Do not report results from these profiles as Mun
-task results. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the same target coordinate is now recorded in the normative config, while clearance and frame decisions remain open.
+the readiness flags are owned by the config. Do not report results from these
+profiles as Mun task results. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the target coordinate is in the normative config, while clearance and frame decisions remain open.
 
 The adapter builds its test target frame from kRPC's surface frame with axes
 `x=east, y=south, z=up`. The task contract's target frame is still `TBD`; this
