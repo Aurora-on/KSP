@@ -1,5 +1,7 @@
 # Nominal Mun descent decisions
 
+This is an append-only decision log. Current task values live in [`configs/mun_landing.toml`](../configs/mun_landing.toml); measurements live in [`validation.md`](validation.md); current readiness is in [`status.md`](status.md).
+
 On 2026-11-25 the project lead approved the S3 task values for nominal KSP descent. The KSP integration group will identify a flat site, supply its measured coordinates and clearance reference, and provide a reproducible descent save. The team will choose how to reconcile the craft and simulator **after measuring the craft**. The orbit test save and its sub-satellite coordinates identify the probe used to collect existing evidence. The authoritative fields are in the [shared task configuration](../configs/mun_landing.toml).
 
 ## Candidate craft and site for measurement (2026-11-25; site updated 2026-11-26)
@@ -30,18 +32,7 @@ resource. For the candidate craft the resources are LiquidFuel and Oxidizer:
 
 ## Approved task values
 
-| Quantity | Decision |
-| --- | --- |
-| Initial position | Draw each local horizontal coordinate independently and uniformly from −30 to +30 m. Draw vertical clearance uniformly from 80 to 120 m. |
-| Initial velocity | In the target-relative, upward-positive convention, draw each horizontal component independently and uniformly from −2 to +2 m/s and vertical velocity from −8 to −3 m/s. |
-| Initial attitude and rate | Draw the thrust direction uniformly in solid angle in a 12° cone about vertical, with uniform azimuth and yaw over a full turn. Draw body angular velocity uniformly by volume inside a ball of radius 0.05 rad/s. |
-| Control interval and horizon | Hold each action for 0.1 s of game time (10 Hz). Time out at 90 s. Record the actual UT interval on every transition. |
-| Touchdown and stability | Total speed ≤2.0 m/s, tilt ≤10°, angular-speed norm ≤0.2 rad/s (11.4591559026°/s). Require 5 consecutive seconds of stable contact and an intact vessel. |
-| Target point | Latitude 0°, longitude 140.5°, altitude 0 m in the target surface frame; local frame and clearance reference remain TBD. |
-| Precision | Target radius 5.0 m. Report precision across all attempts and safe-in-target separately. |
-| Observation | Retain position, velocity, orientation, body angular velocity and main-engine propellant mass in kg. Record mass and inertia for diagnostics only. Source checkpoint preprocessing is recorded in the handoff. |
-
-The source reset sampler starts with a full main tank. The candidate KSP craft uses LiquidFuel and Oxidizer; the final craft and normalization remain open. The KSP contact signal, terrain reference and repeatable reset still need live acceptance before any readiness flag changes. The exact source sampling code and the nominal pilot configuration are available for comparison. [Reset sampler](../simulator/src/mun_lander/state.py) · [Pilot configuration](../simulator/configs/nominal.json)
+The numeric task values are authoritative in [`configs/mun_landing.toml`](../configs/mun_landing.toml) and are interpreted semantically in [`task-spec.md`](task-spec.md). This decision log records why and when they were accepted; it no longer duplicates the full value table.
 
 ## Decision deferred until KSP measurements
 
