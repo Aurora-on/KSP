@@ -12,15 +12,16 @@ latitude 0°, longitude 140.5°. The first point was not flat: a 5 m-grid slope 
 6.425° and a steep rise to about 100 m within 10 m north. The replacement point
 measured 2.630° on a 5 m grid, 2.574° on a 10 m grid and 2.229° on a 20 m grid,
 with 1.23 m of 10 m-grid relief and no comparable cliff in the sampled grid.
-These are candidate measurements, not frozen task values: the target local
-frame, clearance reference, actuator calibration and named descent save remain
-open.
+These were candidate measurements at that time; the target frame and
+clearance convention were subsequently recorded in the 2026-11-30 decision.
+Actuator calibration and the named descent save remain open.
 
 The project lead inspected the replacement point in the running game on
 2026-11-26 and found no rocks; it is accepted as the landing point for KSP
 integration. The normative target is recorded as latitude 0°, longitude
-140.5°, altitude 0 m. The target local frame, site elevation convention and
-clearance reference remain open.
+140.5°, altitude 0 m. The local frame and clearance convention were subsequently recorded in the
+2026-11-30 decision; actuator calibration and the named descent save remain
+open.
 
 ## Dual candidate craft and base assets (2026-11-30)
 
@@ -31,6 +32,16 @@ candidates. Each has one local descent base snapshot:
 are not committed; `configs/ksp_assets.toml` records their names and hashes.
 Random initial states are generated from a base at runtime and are not
 persisted. Named snapshots remain available only for fixed-test banks.
+
+## Target frame and body mapping (2026-11-30)
+
+The project lead selected a right-handed ENU task frame
+(`x=east, y=north, z=up`) and contact-patch clearance. The KSP surface frame is
+left-handed (`x=up, y=north, z=east`), so the adapter reflects it into ENU.
+The KSP vessel body frame is also left-handed; the selected body reflection is
+`KSP +X -> task +X`, `+Y -> task +Z`, `+Z -> task +Y`. This keeps the main
+thrust axis at task `+Z`. The numeric leg/terrain offset and final craft
+confirmation remain calibration work, not task-value changes.
 
 ## Main-engine fuel observation (2026-11-26)
 

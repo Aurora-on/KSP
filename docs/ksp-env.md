@@ -3,8 +3,8 @@
 Status: importable adapter with a fixed control interval, provisional contact
 detection and a debug snapshot builder. Connection, config loading, read-only
 diagnostics, observation, reset, stepping and snapshot creation are implemented.
-Task-level save, frame, clearance and actuator calibration remain `TBD` in
-[`task-spec.md`](task-spec.md) and [`configs/mun_landing.toml`](../configs/mun_landing.toml); the candidate target coordinate is recorded.
+Task-level save and actuator calibration remain `TBD` in
+[`task-spec.md`](task-spec.md) and [`configs/mun_landing.toml`](../configs/mun_landing.toml). The target coordinate, right-handed ENU frame and contact-patch clearance convention are recorded.
 No Mun landing has been validated.
 
 The adapter lives in `ksp_env/`; [`scripts/`](../scripts) keeps operational
@@ -61,16 +61,16 @@ Two non-task profiles exercise the live adapter:
 
 Both are explicitly marked `status = "adapter_test_only"` and keep
 the readiness flags are owned by the config. Do not report results from these
-profiles as Mun task results. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the target coordinate is in the normative config, while clearance and frame decisions remain open.
+profiles as Mun task results. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the target coordinate is in the normative config.
 
-The adapter builds its test target frame from kRPC's surface frame with axes
-`x=east, y=south, z=up`. The task contract's target frame is still `TBD`; this
-test frame is a mechanical convention, not a frozen task decision.
-
-The test profiles also set a fixed `body_to_task_rotation_xyzw` quaternion. It
-maps the KSP vessel body frame to the task body frame; the test mapping sends
-KSP `+Y` to task `+Z`. This rotation belongs in configuration because KSP vessel
-axes depend on how the craft was assembled. The task value remains `TBD`.
+The adapter reads kRPC's native surface frame (`x=up, y=north, z=east`) and
+reflects it to the simulator's right-handed ENU target frame
+(`x=east, y=north, z=up`). It also reflects the KSP vessel body frame to the
+task body frame: `KSP +X -> task +X`, `+Y -> task +Z`, `+Z -> task +Y`.
+The position z is contact-patch clearance; the adapter subtracts the lowest
+deployed-leg point from `Flight.surface_altitude` and still records that offset
+as calibration telemetry. The final craft-specific body mapping still needs
+confirmation after actuator calibration.
 
 ```python
 env = KSPEnv.from_config("configs/ksp_mun_test.toml")
@@ -205,18 +205,37 @@ the episode start.
 ## Public API
 
 ```python
-from ksp_env import KSPEnv, Action
+from ksp_env import InitialState, KSPEnv, Action
 
 env = KSPEnv.from_config()          # does not connect
 env.connect()
 try:
     state = env.read_diagnostic_state()   # raw, non-task telemetry
-    # observation = env.observe()         # requires TBD target/frame decisions
+    # observation = env.observe()         # requires a complete observation profile
+    # vector = observation.as_vector()    # 14-wide wxyz simulator layout
     # result = env.step(Action(...))      # requires target/frame and safety config
     # observation, info = env.reset(save_name="...")
+    # observation, info = env.reset(
+    #     save_name="base-save", initial_state=initial_state
+    # )
 finally:
     env.close()
 ```
+
+`Observation.as_vector()` is the shared 14-wide boundary: position, velocity,
+body-to-target quaternion in `wxyz` order, body angular velocity in rad/s and
+main-engine fuel in kg. The underlying `Observation.attitude_quaternion` remains
+in kRPC's `xyzw` order; the conversion is a component reorder, not a frame or
+sign change.
+
+`reset(initial_state=InitialState(...))` loads the named base save and applies
+the sampled position, velocity, attitude and angular velocity through kRPC
+`Debug`. `ResetInfo.mode` reports `"named_save"` or
+`"runtime_initial_state"`. The observed state is the episode start; Debug calls
+can advance game time, so the requested state is not automatically the observed
+state. Bounded correction and task-grade reset acceptance remain open; the
+initial-state bank script and reset benchmark still record the correction
+experiments.
 
 `read_diagnostic_state()` is a live connection check. It reads body-frame
 position/velocity, attitude, angular velocity, mass/inertia, resources and
@@ -228,7 +247,9 @@ to run until all of the following are defined:
 - `[observation].frame = "target_surface"`
 - `[scenario].target_position` (latitude, longitude, altitude)
 - `[observation].main_engine_fuel_resources` (non-empty list; summed mass in kg)
-- `[observation].body_to_task_rotation_xyzw` (fixed craft body mapping)
+- `[observation].target_frame = "east_north_up"`
+- `[observation].clearance_reference = "contact_patch"`
+- `[observation].body_to_task_reflection` (3x3 KSP body -> task body reflection)
 
 ### Stepping by game time
 
@@ -252,7 +273,7 @@ Each successful hold supplies timing data in `StepResult.info`.
 | --- | --- |
 | `ut_start_s`, `ut_end_s`, `ut_delta_s` | Start and end game time in seconds and their measured difference. |
 | `physics_ticks`, `control_interval_s` | Count of completed `next_tick()` calls and the requested task interval in seconds. Single-tick probes have `control_interval_s=None`. |
-| `tick_samples` | In a task step, a sample at the start and after each tick. Each carries `ut_s`, vessel `situation`, `part_count`, the counts `leg_count`, `grounded_legs`, `broken_legs`, `position_m`, `surface_altitude_m`, `velocity_m_s`, `attitude_quaternion`, `angular_velocity_rad_s`, `speed_m_s` and `angular_speed_rad_s`. Position and velocity use the configured target frame. Attitude and angular velocity are expressed in the task body frame after applying `body_to_task_rotation_xyzw`. |
+| `tick_samples` | In a task step, a sample at the start and after each tick. Each carries `ut_s`, vessel `situation`, `part_count`, the counts `leg_count`, `grounded_legs`, `broken_legs`, `position_m`, `surface_altitude_m`, `velocity_m_s`, `attitude_quaternion`, `angular_velocity_rad_s`, `speed_m_s` and `angular_speed_rad_s`. Position and velocity use the right-handed ENU target frame. Attitude and angular velocity are expressed in the task body frame after the surface/body reflections. |
 
 Leg contact, leg damage and changes in part count provide raw evidence for
 calibrating touchdown and integrity checks. Altitude, velocity and attitude

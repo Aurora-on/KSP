@@ -16,11 +16,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ksp_env import (
+    OBSERVATION_VECTOR_FIELDS,
     Action,
     ConfigurationError,
     EnvConfig,
     EpisodeDoneError,
     InfrastructureError,
+    InitialState,
     KSPConnectionError,
     KSPEnv,
     Observation,
@@ -69,8 +71,8 @@ class ConfigurationTests(unittest.TestCase):
             ["LiquidFuel", "Oxidizer"],
         )
         self.assertEqual(
-            config.raw["observation"]["body_to_task_rotation_xyzw"],
-            [0.7071067811865476, 0.0, 0.0, 0.7071067811865476],
+            config.raw["observation"]["body_to_task_reflection"],
+            [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
         )
         for key in ("initial_state_ready", "success_thresholds_ready", "reset_step_validated"):
             self.assertFalse(config.raw[key])
@@ -83,6 +85,17 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(config.server_version, "0.7.0")
         self.assertEqual(config.raw["target_body"], "Mun")
         self.assertEqual(config.raw["scenario"]["target_position"], [0.0, 140.5, 0.0])
+
+    def test_observation_reflection_must_be_a_reflection(self):
+        config = load_config(MUN_CONFIG_PATH)
+        env = KSPEnv(config)
+        config.raw["observation"]["body_to_task_reflection"] = [
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ]
+        with self.assertRaises(ConfigurationError):
+            env._body_to_task_reflection()
 
     def test_tbd_helpers_are_explicit(self):
         self.assertTrue(is_tbd("TBD"))
@@ -130,6 +143,55 @@ class ContractTests(unittest.TestCase):
         )
         self.assertEqual(observation.position_m, (1.0, 2.0, 3.0))
         self.assertEqual(observation.main_engine_fuel, 12.5)
+
+    def test_observation_vector_matches_simulator_layout(self):
+        observation = Observation(
+            position_m=(1.0, 2.0, 3.0),
+            velocity_m_s=(4.0, 5.0, 6.0),
+            attitude_quaternion=(0.1, 0.2, 0.3, 0.4),
+            angular_velocity_rad_s=(7.0, 8.0, 9.0),
+            main_engine_fuel=12.5,
+        )
+        self.assertEqual(observation.attitude_quaternion_wxyz, (0.4, 0.1, 0.2, 0.3))
+        vector = observation.as_vector()
+        self.assertEqual(len(vector), 14)
+        self.assertEqual(vector[:3], (1.0, 2.0, 3.0))
+        self.assertEqual(vector[3:6], (4.0, 5.0, 6.0))
+        self.assertEqual(vector[6:10], (0.4, 0.1, 0.2, 0.3))
+        self.assertEqual(vector[10:13], (7.0, 8.0, 9.0))
+        self.assertEqual(vector[13], 12.5)
+        self.assertEqual(
+            OBSERVATION_VECTOR_FIELDS,
+            ("position", "velocity", "attitude_quaternion", "angular_velocity", "main_engine_fuel"),
+        )
+
+    def test_action_from_vector_requires_explicit_order(self):
+        action = Action.from_vector(
+            (0.25, 0.1, -0.2, 0.3),
+            order=(
+                "main_engine_throttle",
+                "rcs_pitch",
+                "rcs_yaw",
+                "rcs_roll",
+            ),
+        )
+        self.assertAlmostEqual(action.main_engine_throttle, 0.25)
+        self.assertAlmostEqual(action.rcs_pitch, 0.1)
+        self.assertAlmostEqual(action.rcs_yaw, -0.2)
+        self.assertAlmostEqual(action.rcs_roll, 0.3)
+        with self.assertRaises(ValueError):
+            Action.from_vector((0.0, 0.0, 0.0, 0.0), order=(
+                "main_engine_throttle",
+                "rcs_pitch",
+                "rcs_pitch",
+                "rcs_roll",
+            ))
+        with self.assertRaises(ValueError):
+            Action.from_vector((0.0, 0.0, 0.0), order=(
+                "main_engine_throttle",
+                "rcs_pitch",
+                "rcs_yaw",
+            ))
 
     def test_observation_rejects_nonfinite_and_zero_quaternion(self):
         with self.assertRaises(ValueError):
@@ -198,8 +260,8 @@ class AdapterTests(unittest.TestCase):
             env.reset()
         with self.assertRaises(ConfigurationError):
             env.step(Action())
-        with self.assertRaises(ConfigurationError):
-            env.observe()
+        # The root config now has a defined observation frame; only the
+        # action semantics and named-descent save remain unresolved.
 
     def test_infrastructure_errors_are_separate(self):
         for error in (KSPConnectionError, ResetError, TickError, VesselError):
@@ -271,6 +333,8 @@ class _FakeResources:
 
 class _FakeBody:
     name = "Kerbin"
+    reference_frame = "body"
+    non_rotating_reference_frame = "non_rotating"
 
     def surface_reference_frame(self, latitude, longitude, altitude):
         return (latitude, longitude, altitude)
@@ -287,21 +351,28 @@ class _FakeFlight:
 
     @property
     def surface_altitude(self):
-        return 0.0 if self.vessel.situation.name in {"landed", "splashed"} else 1.0
+        if self.vessel.situation.name in {"landed", "splashed"}:
+            return 0.0
+        return float(self.vessel.surface_altitude)
 
 
 class _FakeVessel:
     def __init__(self):
         self.name = "FakeVessel"
         self.situation = _EnumValue("flying")
+        self.surface_altitude = 1.0
         leg = SimpleNamespace(is_grounded=False, state=_EnumValue("deployed"))
         self.parts = SimpleNamespace(all=[1, 2, 3], legs=[leg])
         self.control = _FakeControl()
         self.resources = _FakeResources()
         self.orbit = _FakeOrbit()
-        self.position = lambda frame: (0.0, 0.0, 1.0)
+        self.position = lambda frame: (1.0, 0.0, 0.0)
         self.velocity = lambda frame: (0.0, 0.0, -1.0)
-        self.rotation = lambda frame: (0.0, 0.0, 0.0, 1.0)
+        self.rotation = lambda frame: (
+            (0.0, 0.0, 0.0, 1.0)
+            if frame == "non_rotating"
+            else (0.0, 0.0, -math.sqrt(0.5), math.sqrt(0.5))
+        )
         self.angular_velocity = lambda frame: (0.0, 0.0, 0.0)
 
     def flight(self, frame):
@@ -322,6 +393,7 @@ class _FakeDebug:
     def set_position(self, position, reference_frame=None):
         self.calls.append(("position", tuple(position)))
         self.vessel.position = lambda frame: tuple(position)
+        self.vessel.surface_altitude = float(position[0])
 
     def set_velocity(self, velocity, reference_frame=None):
         self.calls.append(("velocity", tuple(velocity)))
@@ -422,7 +494,7 @@ class StepSequencingTests(unittest.TestCase):
             config.raw["observation"].update(
                 frame="target_surface",
                 main_engine_fuel_resources=["LiquidFuel"],
-                body_to_task_rotation_xyzw=[0.0, 0.0, 0.0, 1.0],
+                body_to_task_reflection=[[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
             )
             config.raw["action"].update(
                 rcs_semantics="normalized_input",
@@ -434,7 +506,7 @@ class StepSequencingTests(unittest.TestCase):
             config.raw["task"] = "powered_descent"
             config.raw["scenario"]["control_hz"] = control_hz
             config.raw["scenario"]["episode_horizon_s"] = horizon_s
-            config.raw["observation"]["body_to_task_rotation_xyzw"] = [0.0, 0.0, 0.0, 1.0]
+            config.raw["observation"]["body_to_task_reflection"] = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]
             config.raw["safety"]["stable_window_s"] = stable_window_s
         connection = _FakeConnection()
         env = KSPEnv(config, connection=connection)
@@ -499,10 +571,12 @@ class StepSequencingTests(unittest.TestCase):
         for i, sample in enumerate(samples):
             self.assertAlmostEqual(sample["ut_s"], result.info["ut_start_s"] + i * 0.02)
             expected_altitude = 0.0 if sample["situation"] in {"landed", "splashed"} else 1.0
-            self.assertEqual(sample["position_m"], (0.0, 0.0, 1.0))
+            self.assertEqual(sample["position_m"], (0.0, 0.0, expected_altitude))
             self.assertEqual(sample["surface_altitude_m"], expected_altitude)
-            self.assertEqual(sample["velocity_m_s"], (0.0, 0.0, -1.0))
-            self.assertEqual(sample["attitude_quaternion"], (0.0, 0.0, 0.0, 1.0))
+            self.assertEqual(sample["velocity_m_s"], (-1.0, 0.0, 0.0))
+            self.assertAlmostEqual(
+                KSPEnv._tilt_deg(sample["attitude_quaternion"]), 0.0
+            )
             self.assertEqual(sample["angular_velocity_rad_s"], (0.0, 0.0, 0.0))
             self.assertAlmostEqual(sample["speed_m_s"], 1.0)
             self.assertAlmostEqual(sample["angular_speed_rad_s"], 0.0)
@@ -787,7 +861,7 @@ class StepSequencingTests(unittest.TestCase):
             self.assertEqual(info.save_name, "snapshot")
             self.assertEqual(connection.space_center.saved, ["snapshot"])
             self.assertIn(("fill_all_resources",), connection.debug.calls)
-            self.assertIn(("position", (0.0, 0.0, 100.0)), connection.debug.calls)
+            self.assertIn(("position", (100.0, 0.0, 0.0)), connection.debug.calls)
             self.assertTrue(Path(info.save_path).exists())
             self.assertEqual(
                 info.save_sha256,
@@ -822,6 +896,15 @@ class StepSequencingTests(unittest.TestCase):
         self.assertEqual(observation.main_engine_fuel, 80.0)
         env.close()
 
+    def test_observation_reads_angular_velocity_from_the_nonrotating_frame(self):
+        env, connection = self.make_env(nominal=True)
+        connection.space_center.active_vessel.angular_velocity = (
+            lambda frame: (1.0, 2.0, 3.0)
+        )
+        observation = env.observe()
+        self.assertEqual(observation.angular_velocity_rad_s, (-1.0, -3.0, -2.0))
+        env.close()
+
     def test_reset_loads_named_save_and_observes(self):
         env, connection = self.make_env()
         connection.space_center.can_save = False
@@ -835,7 +918,72 @@ class StepSequencingTests(unittest.TestCase):
         self.assertEqual(info.save_name, "test-save")
         self.assertEqual(info.scene, "flight")
         self.assertEqual(info.game_state_loads, 2)
+        self.assertEqual(info.mode, "named_save")
         self.assertEqual(observation.main_engine_fuel, 60.0)
+        env.close()
+
+    def test_reset_applies_runtime_initial_state_after_loading_base(self):
+        env, connection = self.make_env()
+
+        def load(name):
+            self.assertEqual(name, "base-save")
+            connection.krpc.game_state_loads = 2
+
+        connection.space_center.load = load
+        state = InitialState(
+            clearance_m=100.0,
+            position_m=(1.0, 2.0, 100.0),
+            velocity_m_s=(0.5, -0.5, -5.0),
+            body_z_direction=(0.0, 0.0, 1.0),
+            roll_deg=30.0,
+            angular_velocity_rad_s=(0.01, -0.02, 0.03),
+        )
+        observation, info = env.reset(save_name="base-save", initial_state=state)
+        self.assertEqual(info.mode, "runtime_initial_state")
+        self.assertEqual(info.save_name, "base-save")
+        self.assertEqual(observation.position_m, (1.0, 2.0, 100.0))
+        self.assertEqual(observation.velocity_m_s, (0.5, -0.5, -5.0))
+        for actual, expected in zip(
+            observation.angular_velocity_rad_s, (0.03, -0.02, -0.01), strict=True
+        ):
+            self.assertAlmostEqual(actual, expected)
+        self.assertEqual(
+            [call[0] for call in connection.debug.calls],
+            ["position", "velocity", "direction", "angular_velocity"],
+        )
+        for actual, expected in zip(
+            connection.debug.calls[0][1], (100.0, 2.0, 1.0), strict=True
+        ):
+            self.assertAlmostEqual(actual, expected)
+        for actual, expected in zip(
+            connection.debug.calls[1][1], (-5.0, -0.5, 0.5), strict=True
+        ):
+            self.assertAlmostEqual(actual, expected)
+        for actual, expected in zip(
+            connection.debug.calls[2][1], (1.0, 0.0, 0.0), strict=True
+        ):
+            self.assertAlmostEqual(actual, expected)
+        self.assertEqual(connection.debug.calls[2][2], 30.0)
+        for actual, expected in zip(
+            connection.debug.calls[3][1], (-0.03, 0.01, 0.02), strict=True
+        ):
+            self.assertAlmostEqual(actual, expected)
+        env.close()
+
+    def test_reset_runtime_initial_state_requires_a_base_save(self):
+        env, connection = self.make_env()
+        state = InitialState(
+            clearance_m=100.0,
+            position_m=(0.0, 0.0, 100.0),
+            velocity_m_s=(0.0, 0.0, -5.0),
+            body_z_direction=(0.0, 0.0, 1.0),
+            roll_deg=0.0,
+            angular_velocity_rad_s=(0.0, 0.0, 0.0),
+        )
+        env.config.raw["scenario"]["save_name"] = "TBD"
+        with self.assertRaises(ConfigurationError):
+            env.reset(initial_state=state)
+        self.assertEqual(connection.debug.calls, [])
         env.close()
 
     def test_reset_loads_even_when_can_save_is_false(self):

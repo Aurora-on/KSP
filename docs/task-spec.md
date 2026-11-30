@@ -2,18 +2,18 @@
 
 Current values and readiness flags live in [`configs/mun_landing.toml`](../configs/mun_landing.toml). Decisions and evidence are kept in the [decision log](nominal-task-decisions.md) and [validation record](validation.md); current status is in [status.md](status.md).
 
-The team adopted the qualitative Mun task on 2026-11-17 and froze its nominal initial-state distribution, timing, observation fields and safety limits on 2026-11-25. The current target value is in [`configs/mun_landing.toml`](../configs/mun_landing.toml); craft calibration, the local frame/clearance reference and KSP landing acceptance are still being completed. [Decision record](nominal-task-decisions.md)
+The team adopted the qualitative Mun task on 2026-11-17 and froze its nominal initial-state distribution, timing, observation fields and safety limits on 2026-11-25. The current target value is in [`configs/mun_landing.toml`](../configs/mun_landing.toml); craft calibration and KSP landing acceptance are still being completed. [Decision record](nominal-task-decisions.md)
 
 The KSP adapter and the fast pretraining simulator MUST expose the same observation, action, timing and episode semantics. `configs/mun_landing.toml` mirrors the machine-readable subset of this contract; when the two disagree, this document and the config MUST be reconciled before an experiment is run.
 
 ## 1. Nominal scenario
 
 - Target body: Mun.
-- Target site: flat surface. The current target coordinate is in the config; the local frame, clearance reference and site elevation convention are **TBD**.
+- Target site: flat surface. The current target coordinate is in the config. The task frame is right-handed ENU (`x=east, y=north, z=up`) and clearance is measured to the contact patch; the named descent save remains **TBD**.
 - Lander: one fixed nominal craft. Mass, inertia tensor, engine and RCS properties are **TBD**.
 - Gravity: fixed nominal Mun gravity. OOD gravity is an evaluation condition, not the nominal task.
 - Initialization: randomize initial position, velocity and attitude for every training and evaluation method. Use the S3 distribution for target-relative position, velocity, attitude and body angular velocity. Its support and sampling law are recorded in the [decision table](nominal-task-decisions.md).
-- Sample initial clearance uniformly from 80 to 120 m, hold commands at 10 Hz of game time, and end the episode at 90 s. The target point is recorded; the named descent save and clearance reference still require KSP measurements.
+- Sample initial clearance uniformly from 80 to 120 m, hold commands at 10 Hz of game time, and end the episode at 90 s. The target point and contact-patch clearance convention are recorded; the named descent save still requires a KSP decision/measurement.
 
 The nominal task is fixed, but the agent must still see randomized initial states. "Fixed craft" does not mean fixed initial state.
 
@@ -23,15 +23,15 @@ The policy consumes numeric telemetry, not images:
 
 | Field | Meaning | Status |
 | --- | --- | --- |
-| Position | Position relative to the target, in a defined surface-tangent frame | Frame and sign conventions TBD |
-| Velocity | Velocity relative to the target/rotating body, in the same frame | Frame and convention TBD |
-| Attitude | Attitude quaternion, with a stated body-to-world order and normalization | Convention TBD |
-| Angular velocity | Body angular velocity | Frame and units TBD |
+| Position | Position relative to the target, in the right-handed ENU frame; z is contact-patch clearance | Frame recorded; gear offset calibration pending |
+| Velocity | Velocity relative to the target/rotating body, in the same right-handed ENU frame | Frame recorded |
+| Attitude | Unit body-to-target quaternion; vector form is scalar-first `wxyz` | Body reflection recorded; final craft mapping pending |
+| Angular velocity | Body angular velocity in rad/s | Non-rotating rate rotated into task body |
 | Main-engine fuel | Remaining main-engine propellant mass, summed over the configured main-engine resources | kg; normalization TBD |
 
 All values use SI units unless degrees are explicitly named. Frame transformations MUST be explicit and shared by both environments. Mass and inertia are diagnostic telemetry, excluded from policy and world-model input.
 
-Implementation note: the adapter reads the configured `main_engine_fuel_resources`, converts each resource amount to mass with its kRPC density, and reports the total in kg. The candidate craft uses LiquidFuel and Oxidizer; normalization remains **TBD**. kRPC returns attitude quaternions as `(x, y, z, w)` and angular velocity in rad/s; adopting that order and frame must be recorded with the convention decision.
+Implementation note: the adapter reads the configured `main_engine_fuel_resources`, converts each resource amount to mass with its kRPC density, and reports the total in kg. The candidate craft uses LiquidFuel and Oxidizer; normalization remains **TBD**. kRPC returns attitude quaternions as `(x, y, z, w)` and angular velocity in rad/s. `Observation` stores that scalar-last order internally; `Observation.as_vector()` emits the simulator's scalar-first `(w, x, y, z)` layout at the shared 14-wide vector boundary. The adapter reads the inertial angular rate, rotates it into the KSP body frame and then applies the body mapping; it does not use `Vessel.angular_velocity` in the vessel frame, which is zero. The target frame, body reflection and contact-patch convention are recorded; the final craft mapping and normalization remain pending.
 
 Do not hide an autopilot or attitude controller inside the environment. If one is used, it changes the task dynamics and MUST be documented as part of the action interface.
 
@@ -52,8 +52,11 @@ Do not hide an autopilot or attitude controller inside the environment. If one i
 - Do not wait for streams while holding a tick. Use measured timing to detect hold timeouts.
 - Return Gymnasium-style `terminated` for task outcomes and `truncated` for time limits. Connection, reset and tick failures are infrastructure errors, not successful or failed landings.
 
-Implementation note: the core adapter uses Gymnasium-compatible `terminated`/`truncated` semantics but does not depend on the `gymnasium` package. A `gym.Env` wrapper is deferred until the reward, observation space and action space are fixed. The KSP adapter's current contact detector uses `Vessel.situation` and records pre-impact and contact samples; its test target frame is right-handed with `x=east, y=south, z=up`. A fixed `body_to_task_rotation_xyzw` maps the KSP craft body frame to the task body frame; it remains `TBD` for the final craft. The terrain/gear clearance reference and KSP damage mapping also remain `TBD`.
- KSP `SpaceCenter.load` currently zeroes vessel angular velocity; this is a
+Implementation note: the core adapter uses Gymnasium-compatible `terminated`/`truncated` semantics but does not depend on the `gymnasium` package. A `gym.Env` wrapper is deferred until the reward, observation space and action space are fixed. The KSP adapter's current contact detector uses `Vessel.situation` and records pre-impact and contact samples. KSP/kRPC use a left-handed coordinate system; the adapter reflects the surface frame to right-handed ENU and reflects the KSP body frame to the task body frame. The configured body reflection is `KSP +X -> task +X`, `+Y -> task +Z`, `+Z -> task +Y`; it remains a craft-specific mapping before final calibration. KSP damage mapping remains `TBD`.
+
+For randomized KSP episodes, the adapter supports `reset(initial_state=...)`: it loads the named base save, applies the sampled target-frame state with kRPC `Debug`, and returns the observed state as the episode start. The observed state is authoritative; Debug calls can advance game time, and correction/tolerance acceptance remains **TBD**.
+
+KSP `SpaceCenter.load` currently zeroes vessel angular velocity; this is a
 known KSP-specific reset deviation, not yet a change to the frozen S3
 angular-velocity distribution.
 
@@ -95,12 +98,12 @@ Imagined transitions are never counted as KSP data. RQ2 variants use the same re
 The following MUST remain marked `TBD` until a decision is recorded:
 
 - Lander model and its mass/inertia/engine/RCS parameters.
-- Local frame, site elevation and clearance reference; the target coordinate itself is recorded in the config.
 - Named descent save, reset construction and achievable readback tolerances.
+- Final craft-specific body mapping, actuator axes/scaling and physical calibration.
 - Touchdown-detection tolerance and the mapping from KSP contact signals to an uninterrupted stable interval.
 - KSP interaction budget and per-group simulator budget.
 - OOD perturbation ranges.
 - Observation normalization and action scaling.
-- Fixed KSP body-to-task attitude rotation for the final craft.
+
 
 `initial_state_ready`, `success_thresholds_ready` and `reset_step_validated` stay `false` until the corresponding acceptance checks pass.

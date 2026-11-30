@@ -59,7 +59,12 @@ class TaskConfigTests(unittest.TestCase):
         self.assertEqual(self.config["scenario"]["save_name"], "TBD")
         self.assertEqual(self.config["evaluation"]["ood_ranges"], "TBD")
         self.assertEqual(self.config["observation"]["normalization"], "TBD")
-        self.assertEqual(self.config["observation"]["body_to_task_rotation_xyzw"], "TBD")
+        self.assertEqual(self.config["observation"]["target_frame"], "east_north_up")
+        self.assertEqual(self.config["observation"]["clearance_reference"], "contact_patch")
+        self.assertEqual(
+            self.config["observation"]["body_to_task_reflection"],
+            [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
+        )
 
     def test_step_api_is_gymnasium_compatible_core(self):
         self.assertEqual(self.config["implementation"]["step_api"], "gymnasium_compatible_core")

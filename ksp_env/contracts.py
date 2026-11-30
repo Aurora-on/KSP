@@ -19,6 +19,18 @@ TBD = "TBD"
 Vector3 = tuple[float, float, float]
 Quaternion = tuple[float, float, float, float]
 
+#: The simulator's 14-wide raw observation layout.  The quaternion is
+#: scalar-first (``wxyz``) and maps the task body frame to the target/world
+#: frame.  KSP's kRPC quaternion is scalar-last (``xyzw``); the adapter stores
+#: that order internally and converts only at this vector boundary.
+OBSERVATION_VECTOR_FIELDS = (
+    "position",
+    "velocity",
+    "attitude_quaternion",
+    "angular_velocity",
+    "main_engine_fuel",
+)
+
 
 class KSPEnvError(Exception):
     """Base class for adapter errors."""
@@ -114,6 +126,11 @@ class Observation:
     ``main_engine_fuel`` is the remaining main-engine propellant mass in kg.
     It is the sum of the configured ``main_engine_fuel_resources`` amounts
     multiplied by each resource's density. Normalization remains ``TBD``.
+
+    The stored quaternion keeps kRPC's scalar-last order because every kRPC
+    call and the adapter's geometry helpers use it.  The simulator's raw
+    observation is scalar-first; use :meth:`as_vector` or
+    :attr:`attitude_quaternion_wxyz` at the shared-vector boundary.
     """
 
     position_m: Vector3
@@ -140,6 +157,29 @@ class Observation:
         norm = math.sqrt(sum(component * component for component in self.attitude_quaternion))
         if norm == 0:
             raise ValueError("attitude_quaternion must not be the zero quaternion")
+
+    @property
+    def attitude_quaternion_wxyz(self) -> Quaternion:
+        """Return the attitude quaternion in the simulator's scalar-first order."""
+
+        x, y, z, w = self.attitude_quaternion
+        return (w, x, y, z)
+
+    def as_vector(self) -> tuple[float, ...]:
+        """Return the 14-wide raw observation shared with the simulator.
+
+        Layout: position (3), velocity (3), body-to-target quaternion in
+        ``wxyz`` order (4), body angular velocity (3), main-engine fuel (1).
+        This is a component reorder, not a frame or sign change.
+        """
+
+        return (
+            *self.position_m,
+            *self.velocity_m_s,
+            *self.attitude_quaternion_wxyz,
+            *self.angular_velocity_rad_s,
+            self.main_engine_fuel,
+        )
 
 
 @dataclass(frozen=True)
@@ -175,6 +215,36 @@ class Action:
             raise ValueError("main_engine_throttle must be finite and between 0 and 1")
         object.__setattr__(self, "main_engine_throttle", throttle)
 
+    @classmethod
+    def from_vector(
+        cls,
+        values: tuple[float, float, float, float] | list[float],
+        *,
+        order: tuple[str, str, str, str] | list[str],
+    ) -> "Action":
+        """Build an action from four values with an explicit field order.
+
+        The action axes are not interchangeable across KSP and the simulator
+        until the control mapping is calibrated.  Requiring ``order`` prevents
+        a silent positional conversion such as ``Action(*simulator_action)``.
+        """
+
+        if not isinstance(values, (tuple, list)) or len(values) != 4:
+            raise ValueError("action values must contain four numbers")
+        names = tuple(order)
+        allowed = {
+            "rcs_pitch",
+            "rcs_yaw",
+            "rcs_roll",
+            "main_engine_throttle",
+        }
+        if len(names) != 4 or len(set(names)) != 4 or set(names) != allowed:
+            raise ValueError(
+                "action order must contain rcs_pitch, rcs_yaw, rcs_roll and "
+                "main_engine_throttle exactly once"
+            )
+        return cls(**dict(zip(names, values, strict=True)))
+
 
 @dataclass(frozen=True)
 class StepResult:
@@ -194,7 +264,12 @@ class StepResult:
 
 @dataclass(frozen=True)
 class ResetInfo:
-    """Metadata for a successful named-save reset."""
+    """Metadata for a successful named-save or runtime initial-state reset.
+
+    ``mode`` is ``"named_save"`` when the episode starts from the loaded save
+    unchanged, and ``"runtime_initial_state"`` when the adapter applied a
+    sampled initial state after loading the base snapshot.
+    """
 
     save_name: str
     ut_s: float
@@ -202,6 +277,7 @@ class ResetInfo:
     scene: str
     vessel_name: str
     elapsed_s: float | None = None
+    mode: str = "named_save"
 
 
 @dataclass(frozen=True)

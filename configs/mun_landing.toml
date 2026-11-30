@@ -3,7 +3,7 @@
 # (reviewed 2026-11-17). Numeric choices marked "TBD" are deliberately
 # unset; this is not a runnable or validated environment yet.
 # 2026-11-25 team decision: see docs/nominal-task-decisions.md.
-status = "nominal_task_numbers_frozen_target_recorded_craft_and_clearance_pending"
+status = "nominal_task_numbers_frozen_target_and_frame_recorded_craft_pending"
 task = "powered_descent"
 target_body = "Mun"
 initial_state_ready = false
@@ -27,7 +27,7 @@ save_name = "TBD"  # named descent save; required by reset
 randomize_initial = ["position", "velocity", "attitude", "angular_velocity"]
 # Local vertical clearance at reset, uniformly distributed.
 descent_altitude_m = [80.0, 120.0]
-target_position = [0.0, 140.5, 0.0]  # target surface point; clearance reference TBD
+target_position = [0.0, 140.5, 0.0]  # target surface point; contract uses contact-patch clearance
 initial_position_range = { x_m = [-30.0, 30.0], y_m = [-30.0, 30.0], horizontal_sampling = "independent_uniform" }
 initial_velocity_range = { x_m_s = [-2.0, 2.0], y_m_s = [-2.0, 2.0], z_m_s = [-8.0, -3.0], sampling = "independent_uniform_z_up" }
 initial_attitude_range = { max_tilt_deg = 12.0, thrust_axis_sampling = "uniform_solid_angle", yaw_sampling = "uniform_full_turn" }
@@ -43,11 +43,13 @@ fields = [
   "angular_velocity",
   "main_engine_fuel",
 ]
-frame = "TBD"  # target-relative surface frame; define before adapter implementation
+frame = "target_surface"
+target_frame = "east_north_up"  # right-handed ENU
+clearance_reference = "contact_patch"
 units = "SI"
 normalization = "TBD"
 main_engine_fuel_resources = ["LiquidFuel", "Oxidizer"]  # candidate craft; observed as total propellant mass in kg; normalization TBD
-body_to_task_rotation_xyzw = "TBD"  # fixed KSP body -> task body rotation
+body_to_task_reflection = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]  # KSP body -> task body; reflection (left- to right-handed)
 diagnostic_only_fields = ["mass", "inertia_tensor"]
 
 [action]

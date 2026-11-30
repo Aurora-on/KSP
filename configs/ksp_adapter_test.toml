@@ -45,12 +45,14 @@ fields = [
   "main_engine_fuel",
 ]
 frame = "target_surface"
+target_frame = "east_north_up"  # right-handed ENU
+clearance_reference = "contact_patch"
 units = "SI"
 normalization = "none_test_only"
 main_engine_fuel_resources = ["LiquidFuel"]
-# Test-only fixed KSP body -> task body rotation.  This mapping sends the
-# KSP vessel +Y axis to task +Z; the final craft mapping remains TBD.
-body_to_task_rotation_xyzw = [0.7071067811865476, 0.0, 0.0, 0.7071067811865476]
+# Fixed KSP body -> task body mapping.  KSP +X -> task +X, +Y -> task +Z,
+# +Z -> task +Y; this reflection converts the left-handed body frame.
+body_to_task_reflection = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]  # KSP body -> task body; reflection (left- to right-handed)
 
 [action]
 fields = ["rcs_pitch", "rcs_yaw", "rcs_roll", "main_engine_throttle"]

@@ -18,20 +18,22 @@ task contract, decision log or validation record. Follow the
 - Candidate craft: two-stage lander and Apollo-like lander under evaluation.
 - Each candidate is tracked with a local descent base snapshot; actual KSP
   saves and craft files are **not** in Git.
-- Initial-state tooling is under development. The existing fixed-test snapshot
-  path remains available; runtime generation is documented separately in
-  [ksp-env.md](ksp-env.md).
+- `KSPEnv.reset(initial_state=...)` can load a base save and apply a sampled
+  runtime state; the observed state is authoritative. Bounded correction and
+  reset acceptance remain open. The existing fixed-test snapshot path remains
+  available; runtime behavior is documented in [ksp-env.md](ksp-env.md).
 - KSP load resets vessel angular velocity to zero. Persisted snapshots therefore
   start with effective zero angular velocity; this is a documented KSP-specific
   behavior, not a match to the S3 angular-velocity distribution.
+- Observations now use right-handed ENU, contact-patch clearance and the
+  configured KSP body reflection; runtime reset still needs bounded correction.
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 
 ## Open blockers
 
 - Final craft choice and measured craft parameters.
-- Target local frame and clearance reference.
-- RCS axis mapping, throttle delay and actuator calibration.
+- Craft-specific body mapping, RCS axis mapping, throttle delay and actuator calibration.
 - Repeatable reset acceptance and fixed held-out bank.
 - KSP task-level safe landing under the frozen contract.
 

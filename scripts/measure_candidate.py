@@ -423,8 +423,10 @@ def build_report(
             "observation_fields": observation.get("fields"),
             "observation_frame": observation.get("frame"),
             "main_engine_fuel_resources": configured_fuel_resources,
-            "body_to_task_rotation_xyzw": observation.get(
-                "body_to_task_rotation_xyzw"
+            "target_frame": observation.get("target_frame"),
+            "clearance_reference": observation.get("clearance_reference"),
+            "body_to_task_reflection": observation.get(
+                "body_to_task_reflection"
             ),
             "action_fields": action.get("fields"),
             "rcs_semantics": action.get("rcs_semantics"),
