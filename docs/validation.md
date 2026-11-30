@@ -85,8 +85,14 @@ well. A diagnostic fixed precompensation of `+50 m` clearance and `+4 m/s`
 vertical velocity accepted 3/5 per candidate; the failures were overshoot of
 the high-altitude samples and one near-boundary horizontal position. That fixed
 offset is not a correction design and does not make runtime reset task-grade.
-The base save was restored and the game left paused. `reset_step_validated`
-remains `false`.
+
+A follow-up tested whether `Debug.gravity_multiplier = 0.0` had simply not taken
+effect before the application. With a `1.0 s` wait, the multiplier was active:
+vertical speed changed by only `0.03 m/s` over the next second, compared with
+`1.20 m/s` at normal gravity. The same sample still reset to `56.80 m` instead
+of the requested `102.81 m`, so the reset bias is not gravity-setter latency.
+The game restored `gravity_multiplier = 1.0`, reloaded the base and left it
+paused. `reset_step_validated` remains `false`.
 
 ## 2026-11-26 — Source-domain transfer sensitivity
 
