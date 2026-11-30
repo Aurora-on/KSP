@@ -16,11 +16,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ksp_env import (
+    OBSERVATION_VECTOR_FIELDS,
     Action,
     ConfigurationError,
     EnvConfig,
     EpisodeDoneError,
     InfrastructureError,
+    InitialState,
     KSPConnectionError,
     KSPEnv,
     Observation,
@@ -130,6 +132,55 @@ class ContractTests(unittest.TestCase):
         )
         self.assertEqual(observation.position_m, (1.0, 2.0, 3.0))
         self.assertEqual(observation.main_engine_fuel, 12.5)
+
+    def test_observation_vector_matches_simulator_layout(self):
+        observation = Observation(
+            position_m=(1.0, 2.0, 3.0),
+            velocity_m_s=(4.0, 5.0, 6.0),
+            attitude_quaternion=(0.1, 0.2, 0.3, 0.4),
+            angular_velocity_rad_s=(7.0, 8.0, 9.0),
+            main_engine_fuel=12.5,
+        )
+        self.assertEqual(observation.attitude_quaternion_wxyz, (0.4, 0.1, 0.2, 0.3))
+        vector = observation.as_vector()
+        self.assertEqual(len(vector), 14)
+        self.assertEqual(vector[:3], (1.0, 2.0, 3.0))
+        self.assertEqual(vector[3:6], (4.0, 5.0, 6.0))
+        self.assertEqual(vector[6:10], (0.4, 0.1, 0.2, 0.3))
+        self.assertEqual(vector[10:13], (7.0, 8.0, 9.0))
+        self.assertEqual(vector[13], 12.5)
+        self.assertEqual(
+            OBSERVATION_VECTOR_FIELDS,
+            ("position", "velocity", "attitude_quaternion", "angular_velocity", "main_engine_fuel"),
+        )
+
+    def test_action_from_vector_requires_explicit_order(self):
+        action = Action.from_vector(
+            (0.25, 0.1, -0.2, 0.3),
+            order=(
+                "main_engine_throttle",
+                "rcs_pitch",
+                "rcs_yaw",
+                "rcs_roll",
+            ),
+        )
+        self.assertAlmostEqual(action.main_engine_throttle, 0.25)
+        self.assertAlmostEqual(action.rcs_pitch, 0.1)
+        self.assertAlmostEqual(action.rcs_yaw, -0.2)
+        self.assertAlmostEqual(action.rcs_roll, 0.3)
+        with self.assertRaises(ValueError):
+            Action.from_vector((0.0, 0.0, 0.0, 0.0), order=(
+                "main_engine_throttle",
+                "rcs_pitch",
+                "rcs_pitch",
+                "rcs_roll",
+            ))
+        with self.assertRaises(ValueError):
+            Action.from_vector((0.0, 0.0, 0.0), order=(
+                "main_engine_throttle",
+                "rcs_pitch",
+                "rcs_yaw",
+            ))
 
     def test_observation_rejects_nonfinite_and_zero_quaternion(self):
         with self.assertRaises(ValueError):
@@ -835,7 +886,57 @@ class StepSequencingTests(unittest.TestCase):
         self.assertEqual(info.save_name, "test-save")
         self.assertEqual(info.scene, "flight")
         self.assertEqual(info.game_state_loads, 2)
+        self.assertEqual(info.mode, "named_save")
         self.assertEqual(observation.main_engine_fuel, 60.0)
+        env.close()
+
+    def test_reset_applies_runtime_initial_state_after_loading_base(self):
+        env, connection = self.make_env()
+
+        def load(name):
+            self.assertEqual(name, "base-save")
+            connection.krpc.game_state_loads = 2
+
+        connection.space_center.load = load
+        state = InitialState(
+            clearance_m=100.0,
+            position_m=(1.0, 2.0, 100.0),
+            velocity_m_s=(0.5, -0.5, -5.0),
+            body_z_direction=(0.0, 0.0, 1.0),
+            roll_deg=30.0,
+            angular_velocity_rad_s=(0.01, -0.02, 0.03),
+        )
+        observation, info = env.reset(save_name="base-save", initial_state=state)
+        self.assertEqual(info.mode, "runtime_initial_state")
+        self.assertEqual(info.save_name, "base-save")
+        self.assertEqual(observation.position_m, (1.0, 2.0, 100.0))
+        self.assertEqual(observation.velocity_m_s, (0.5, -0.5, -5.0))
+        self.assertEqual(observation.angular_velocity_rad_s, (0.01, -0.02, 0.03))
+        self.assertEqual(
+            connection.debug.calls,
+            [
+                ("position", (1.0, 2.0, 100.0)),
+                ("velocity", (0.5, -0.5, -5.0)),
+                ("direction", (0.0, 1.0, 0.0), 30.0),
+                ("angular_velocity", (0.01, -0.02, 0.03)),
+            ],
+        )
+        env.close()
+
+    def test_reset_runtime_initial_state_requires_a_base_save(self):
+        env, connection = self.make_env()
+        state = InitialState(
+            clearance_m=100.0,
+            position_m=(0.0, 0.0, 100.0),
+            velocity_m_s=(0.0, 0.0, -5.0),
+            body_z_direction=(0.0, 0.0, 1.0),
+            roll_deg=0.0,
+            angular_velocity_rad_s=(0.0, 0.0, 0.0),
+        )
+        env.config.raw["scenario"]["save_name"] = "TBD"
+        with self.assertRaises(ConfigurationError):
+            env.reset(initial_state=state)
+        self.assertEqual(connection.debug.calls, [])
         env.close()
 
     def test_reset_loads_even_when_can_save_is_false(self):

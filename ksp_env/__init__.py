@@ -5,6 +5,7 @@ future task environment and training code.
 """
 
 from .contracts import (
+    OBSERVATION_VECTOR_FIELDS,
     Action,
     ConfigurationError,
     EnvConfig,
@@ -29,6 +30,7 @@ from .env import KSPEnv
 from .initial_states import InitialState, sample_bank, sample_initial_state
 
 __all__ = [
+    "OBSERVATION_VECTOR_FIELDS",
     "Action",
     "ConfigurationError",
     "EnvConfig",

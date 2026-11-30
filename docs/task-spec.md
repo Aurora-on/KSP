@@ -31,7 +31,7 @@ The policy consumes numeric telemetry, not images:
 
 All values use SI units unless degrees are explicitly named. Frame transformations MUST be explicit and shared by both environments. Mass and inertia are diagnostic telemetry, excluded from policy and world-model input.
 
-Implementation note: the adapter reads the configured `main_engine_fuel_resources`, converts each resource amount to mass with its kRPC density, and reports the total in kg. The candidate craft uses LiquidFuel and Oxidizer; normalization remains **TBD**. kRPC returns attitude quaternions as `(x, y, z, w)` and angular velocity in rad/s; adopting that order and frame must be recorded with the convention decision.
+Implementation note: the adapter reads the configured `main_engine_fuel_resources`, converts each resource amount to mass with its kRPC density, and reports the total in kg. The candidate craft uses LiquidFuel and Oxidizer; normalization remains **TBD**. kRPC returns attitude quaternions as `(x, y, z, w)` and angular velocity in rad/s. `Observation` stores that scalar-last order internally; `Observation.as_vector()` emits the simulator's scalar-first `(w, x, y, z)` layout at the shared 14-wide vector boundary. The target basis, sign and frame convention remain **TBD**.
 
 Do not hide an autopilot or attitude controller inside the environment. If one is used, it changes the task dynamics and MUST be documented as part of the action interface.
 
@@ -52,8 +52,11 @@ Do not hide an autopilot or attitude controller inside the environment. If one i
 - Do not wait for streams while holding a tick. Use measured timing to detect hold timeouts.
 - Return Gymnasium-style `terminated` for task outcomes and `truncated` for time limits. Connection, reset and tick failures are infrastructure errors, not successful or failed landings.
 
-Implementation note: the core adapter uses Gymnasium-compatible `terminated`/`truncated` semantics but does not depend on the `gymnasium` package. A `gym.Env` wrapper is deferred until the reward, observation space and action space are fixed. The KSP adapter's current contact detector uses `Vessel.situation` and records pre-impact and contact samples; its test target frame is right-handed with `x=east, y=south, z=up`. A fixed `body_to_task_rotation_xyzw` maps the KSP craft body frame to the task body frame; it remains `TBD` for the final craft. The terrain/gear clearance reference and KSP damage mapping also remain `TBD`.
- KSP `SpaceCenter.load` currently zeroes vessel angular velocity; this is a
+Implementation note: the core adapter uses Gymnasium-compatible `terminated`/`truncated` semantics but does not depend on the `gymnasium` package. A `gym.Env` wrapper is deferred until the reward, observation space and action space are fixed. The KSP adapter's current contact detector uses `Vessel.situation` and records pre-impact and contact samples; its test target frame uses `x=east, y=south, z=up`. KSP/kRPC use a left-handed coordinate system, so this test frame is not the simulator's right-handed frame; the handedness conversion is unresolved. A fixed `body_to_task_rotation_xyzw` maps the KSP craft body frame to the task body frame; it remains `TBD` for the final craft. The terrain/gear clearance reference and KSP damage mapping also remain `TBD`.
+
+For randomized KSP episodes, the adapter supports `reset(initial_state=...)`: it loads the named base save, applies the sampled target-frame state with kRPC `Debug`, and returns the observed state as the episode start. The observed state is authoritative; Debug calls can advance game time, and correction/tolerance acceptance remains **TBD**.
+
+KSP `SpaceCenter.load` currently zeroes vessel angular velocity; this is a
 known KSP-specific reset deviation, not yet a change to the frozen S3
 angular-velocity distribution.
 

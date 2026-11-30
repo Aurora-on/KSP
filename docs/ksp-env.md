@@ -64,8 +64,10 @@ the readiness flags are owned by the config. Do not report results from these
 profiles as Mun task results. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the target coordinate is in the normative config, while clearance and frame decisions remain open.
 
 The adapter builds its test target frame from kRPC's surface frame with axes
-`x=east, y=south, z=up`. The task contract's target frame is still `TBD`; this
-test frame is a mechanical convention, not a frozen task decision.
+`x=east, y=south, z=up`. KSP/kRPC use a left-handed coordinate system, so this
+frame is left-handed; the simulator is right-handed. The task contract's
+target frame is still `TBD`; this test frame is a mechanical convention, not a
+frozen task decision, and the handedness conversion is not implemented.
 
 The test profiles also set a fixed `body_to_task_rotation_xyzw` quaternion. It
 maps the KSP vessel body frame to the task body frame; the test mapping sends
@@ -205,18 +207,37 @@ the episode start.
 ## Public API
 
 ```python
-from ksp_env import KSPEnv, Action
+from ksp_env import InitialState, KSPEnv, Action
 
 env = KSPEnv.from_config()          # does not connect
 env.connect()
 try:
     state = env.read_diagnostic_state()   # raw, non-task telemetry
     # observation = env.observe()         # requires TBD target/frame decisions
+    # vector = observation.as_vector()    # 14-wide wxyz simulator layout
     # result = env.step(Action(...))      # requires target/frame and safety config
     # observation, info = env.reset(save_name="...")
+    # observation, info = env.reset(
+    #     save_name="base-save", initial_state=initial_state
+    # )
 finally:
     env.close()
 ```
+
+`Observation.as_vector()` is the shared 14-wide boundary: position, velocity,
+body-to-target quaternion in `wxyz` order, body angular velocity in rad/s and
+main-engine fuel in kg. The underlying `Observation.attitude_quaternion` remains
+in kRPC's `xyzw` order; the conversion is a component reorder, not a frame or
+sign change.
+
+`reset(initial_state=InitialState(...))` loads the named base save and applies
+the sampled position, velocity, attitude and angular velocity through kRPC
+`Debug`. `ResetInfo.mode` reports `"named_save"` or
+`"runtime_initial_state"`. The observed state is the episode start; Debug calls
+can advance game time, so the requested state is not automatically the observed
+state. Bounded correction and task-grade reset acceptance remain open; the
+initial-state bank script and reset benchmark still record the correction
+experiments.
 
 `read_diagnostic_state()` is a live connection check. It reads body-frame
 position/velocity, attitude, angular velocity, mass/inertia, resources and

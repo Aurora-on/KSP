@@ -49,6 +49,7 @@ from .geometry import (
     transform_attitude,
     transform_body_vector,
 )
+from .initial_states import InitialState
 
 if TYPE_CHECKING:  # pragma: no cover - imported lazily at runtime
     import krpc
@@ -409,9 +410,11 @@ class KSPEnv:
             raise ConfigurationError(f"target body {body_name!r} is not present in this game")
         latitude, longitude, altitude = self._target_coordinates()
         surface = body.surface_reference_frame(latitude, longitude, altitude)
-        # kRPC's surface frame is x=up, y=north, z=east.  Rotate it to a
-        # right-handed target-local frame with x=east, y=south, z=up so that
-        # the adapter uses the same +z-up convention as the simulator.
+        # kRPC's surface frame is left-handed with x=up, y=north, z=east.
+        # Rotate it to a test-local frame with x=east, y=south, z=up.  A
+        # rotation preserves handedness; this test frame is therefore still
+        # left-handed and is not yet interchangeable with the simulator's
+        # right-handed target frame.
         rotation = (math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0)
         self._target_frame_cache = conn.space_center.ReferenceFrame.create_relative(
             surface, rotation=rotation
@@ -1323,27 +1326,17 @@ class KSPEnv:
     # Reset
     # ------------------------------------------------------------------
 
-    def reset(self, *, save_name: str | None = None, timeout_s: float = 30.0) -> tuple[Observation, ResetInfo]:
-        """Load and verify a named save.
+    def _load_named_save(
+        self, name: str, *, timeout_s: float
+    ) -> tuple[float, str, Any, int]:
+        """Load a save and return the start time, scene, vessel and load count."""
 
-        The save name is not part of the current task contract, so callers must
-        pass it explicitly until a team decision records it.
-        """
-
-        if self._session_active:
-            raise ResetError("exit the control session before loading a save")
         conn = self._require_connection()
-        self._require_observation_config()
-        self._require_episode_config()
-        self._episode = None
+        if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)):
+            raise ResetError("reset timeout_s must be a positive number")
+        if not math.isfinite(timeout_s) or timeout_s <= 0:
+            raise ResetError("reset timeout_s must be a positive number")
 
-        configured = self._scenario_config().get("save_name")
-        name = save_name if save_name is not None else configured
-        if is_tbd(name) or not isinstance(name, str) or not name.strip():
-            raise ConfigurationError("reset save_name is TBD; pass save_name explicitly")
-        name = name.strip()
-
-        space_center = conn.space_center
         started = time.monotonic()
         loads_before = int(conn.krpc.game_state_loads)
         try:
@@ -1353,7 +1346,7 @@ class KSPEnv:
                 pass
             # can_save describes saving, not loading.  kRPC's load path does
             # not require it and low-altitude saves are loadable.
-            space_center.load(name)
+            conn.space_center.load(name)
             deadline = started + timeout_s
             while int(conn.krpc.game_state_loads) <= loads_before:
                 if time.monotonic() > deadline:
@@ -1366,8 +1359,96 @@ class KSPEnv:
             vessel = self._active_vessel()
             self._neutralize_controls(vessel)
             self._controlled_vessel = None
-            observation = self.observe()
-            ut_s = float(space_center.ut)
+        except ResetError:
+            raise
+        except Exception as exc:
+            raise ResetError(str(exc)) from exc
+        return started, scene, vessel, int(conn.krpc.game_state_loads)
+
+    def _apply_initial_state(self, initial_state: InitialState) -> Observation:
+        """Apply a sampled task-frame state with kRPC ``Debug``.
+
+        The base save must already be loaded.  Position is the target-frame
+        center-of-mass position, not the contact-patch clearance; the latter
+        remains a task decision.  Angular velocity is written last because a
+        position debug call can clear it.
+        """
+
+        if not isinstance(initial_state, InitialState):
+            raise ConfigurationError("initial_state must be an InitialState")
+        conn = self._require_connection()
+        self._require_flight()
+        frame = self._target_reference_frame()
+        body_to_task = self._body_to_task_rotation()
+
+        body_z = initial_state.body_z_direction
+        norm = math.sqrt(sum(value * value for value in body_z))
+        if norm == 0.0:
+            raise ConfigurationError("initial_state.body_z_direction must not be zero")
+        body_z = tuple(value / norm for value in body_z)
+
+        ksp_y_in_task = rotate_vector(body_to_task, (0.0, 1.0, 0.0))
+        task_to_target = quaternion_from_unit_vectors((0.0, 0.0, 1.0), body_z)
+        ksp_y_in_target = rotate_vector(task_to_target, ksp_y_in_task)
+
+        try:
+            conn.krpc.paused = False
+            conn.debug.set_position(initial_state.position_m, frame)
+            conn.debug.set_velocity(initial_state.velocity_m_s, frame)
+            conn.debug.set_direction(ksp_y_in_target, initial_state.roll_deg, frame)
+            conn.debug.set_angular_velocity(
+                initial_state.angular_velocity_rad_s, frame
+            )
+        except Exception as exc:
+            raise ResetError(f"could not apply runtime initial state: {exc}") from exc
+        finally:
+            try:
+                conn.krpc.paused = True
+            except Exception:
+                pass
+        return self.observe()
+
+    def reset(
+        self,
+        *,
+        save_name: str | None = None,
+        initial_state: InitialState | None = None,
+        timeout_s: float = 30.0,
+    ) -> tuple[Observation, ResetInfo]:
+        """Load a base save and optionally apply a sampled initial state.
+
+        With no ``initial_state`` this is the named-save reset.  With an
+        ``InitialState`` the base save is loaded first, then position,
+        velocity, attitude and angular velocity are written with kRPC
+        ``Debug``; the observed state, not the request, becomes the episode
+        start.
+        """
+
+        if self._session_active:
+            raise ResetError("exit the control session before loading a save")
+        if initial_state is not None and not isinstance(initial_state, InitialState):
+            raise ConfigurationError("initial_state must be an InitialState")
+
+        conn = self._require_connection()
+        self._require_observation_config()
+        self._require_episode_config()
+        self._episode = None
+
+        configured = self._scenario_config().get("save_name")
+        name = save_name if save_name is not None else configured
+        if is_tbd(name) or not isinstance(name, str) or not name.strip():
+            raise ConfigurationError("reset save_name is TBD; pass save_name explicitly")
+        name = name.strip()
+
+        started, scene, vessel, loads = self._load_named_save(
+            name, timeout_s=timeout_s
+        )
+        try:
+            if initial_state is None:
+                observation = self.observe()
+            else:
+                observation = self._apply_initial_state(initial_state)
+            ut_s = float(conn.space_center.ut)
             sample = self._contact_sample(observation, ut_s)
             self._episode = self._initialize_episode(
                 ut_s, sample, observation, self._require_safety_config()
@@ -1380,10 +1461,11 @@ class KSPEnv:
         return observation, ResetInfo(
             save_name=name,
             ut_s=ut_s,
-            game_state_loads=int(conn.krpc.game_state_loads),
+            game_state_loads=loads,
             scene=scene,
             vessel_name=vessel.name,
             elapsed_s=time.monotonic() - started,
+            mode="runtime_initial_state" if initial_state is not None else "named_save",
         )
 
     # ------------------------------------------------------------------

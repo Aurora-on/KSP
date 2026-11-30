@@ -2,6 +2,27 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-11-30 — KSP interface consistency check
+
+The current Apollo-like base was inspected read-only and left paused. The
+target-frame axes were verified with kRPC `transform_direction` as
+`x=east, y=south, z=up`. KSP/kRPC use a left-handed coordinate system; this
+basis is left-handed, whereas the simulator is right-handed. The handedness
+conversion and a shared target frame remain unresolved. The live observation returned position
+`(-0.0472, -0.0026, 86.3359)` m, surface altitude `86.3346` m, main-engine fuel
+`1700.0` kg and quaternion `xyzw=(3.758e-05, 9.957e-06, -0.707106, 0.707108)`.
+`Observation.as_vector()` reorders that quaternion to
+`wxyz=(0.707108, 3.758e-05, 9.957e-06, -0.707106)`.
+
+A runtime reset was attempted from the base with a requested state of
+`position=(1.0, 2.0, 100.0)` m, `velocity=(0.5, -0.5, -5.0)` m/s and angular
+velocity `(0.01, -0.02, 0.03)` rad/s. The observed state was
+`position=(2.225, 0.757, 51.277)` m, `velocity=(0.497, -0.500, -8.928)` m/s and
+angular velocity `(0.0089, -0.0290, -0.0203)` rad/s. Debug calls advanced the
+state, so raw runtime reset is not yet a task-grade reset; bounded correction
+and tolerance acceptance remain open. The base save was restored and the game
+left paused.
+
 ## 2026-11-26 — Source-domain transfer sensitivity
 
 Using the 100 frozen **validation** starts, CPU revision `86465b4` evaluated 120 controller–condition pairs (12,000 episodes). Nominal online, BC-only and nominal scripted controllers each landed safely in target 100 times. Their mean returns reproduced 93.3988, 92.0332 and 92.1085. All 1,100 repeated episode records matched. Fuel-fraction conversion restored nominal outcome counts for all three, with a maximum absolute mean-return difference of 3.21e-8 (rounded).
