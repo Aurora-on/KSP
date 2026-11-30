@@ -3,7 +3,7 @@
 # (reviewed 2026-11-17). Numeric choices marked "TBD" are deliberately
 # unset; this is not a runnable or validated environment yet.
 # 2026-11-25 team decision: see docs/nominal-task-decisions.md.
-status = "nominal_task_numbers_frozen_target_recorded_craft_and_clearance_pending"
+status = "nominal_task_numbers_frozen_target_and_frame_recorded_craft_pending"
 task = "powered_descent"
 target_body = "Mun"
 initial_state_ready = false
