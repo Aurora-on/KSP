@@ -91,8 +91,15 @@ effect before the application. With a `1.0 s` wait, the multiplier was active:
 vertical speed changed by only `0.03 m/s` over the next second, compared with
 `1.20 m/s` at normal gravity. The same sample still reset to `56.80 m` instead
 of the requested `102.81 m`, so the reset bias is not gravity-setter latency.
-The game restored `gravity_multiplier = 1.0`, reloaded the base and left it
-paused. `reset_step_validated` remains `false`.
+
+Calling `Debug.set_position` again after the wait also did not reach the target.
+With the target surface coordinate `(104.11, 19.02, 7.93)`, the first call
+observed `(72.62, 19.02, 7.93)` and the second `(63.97, 19.02, 7.93)`. Each
+call advanced UT by about `2.5 s` while the vessel retained its downward
+velocity, consistent with motion during the blocking RPC rather than a lost
+teleport. Calling `set_position` while paused blocked and was not a usable
+workaround. The game restored `gravity_multiplier = 1.0`, reloaded the base and
+left it paused. `reset_step_validated` remains `false`.
 
 ## 2026-11-26 — Source-domain transfer sensitivity
 
