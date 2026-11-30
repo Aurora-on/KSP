@@ -44,7 +44,7 @@ The candidate-craft probes measured the same axis convention on both the two-sta
 | Craft | pitch gain | yaw gain | roll gain |
 | --- | --- | --- | --- |
 | two-stage | 0.061 rad/s² | 0.063 rad/s² | 0.056 rad/s² |
-| Apollo-like | 0.792 rad/s² | 0.784 rad/s² | 0.501 rad/s² |
+| Apollo-like | 0.792 rad/s² | 0.609 rad/s² | 0.501 rad/s² |
 
 Gains and throttle delay remain actuator-calibration data, not part of the 4-wide action interface.
 - The action is held for one fixed control interval. Wall-clock timing is not a substitute for simulation-time stepping.

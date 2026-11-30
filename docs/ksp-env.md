@@ -117,7 +117,7 @@ The script writes `reports/control-response.json` when `--output` is given.
 
 The 2026-11-30 probe measured the same axis convention on both candidates:
 `pitch -> task +X`, `yaw -> task +Y` and `roll -> task +Z`. The normalized
-gains were about `0.79/0.78/0.50` rad/s² (Apollo-like) and
+gains were about `0.79/0.61/0.50` rad/s² (Apollo-like) and
 `0.061/0.063/0.056` rad/s² (two-stage). Main-engine throttle `0.05` produced
 `3000 N` and `12000 N` respectively, with a one-physics-tick application delay.
 The script writes a compact `summary` with the detected task axis, gain,

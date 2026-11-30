@@ -145,6 +145,7 @@ def probe_engine(conn, vessel, throttle: float, ticks: int) -> dict:
                 "has_fuel": bool(engine.has_fuel),
                 "throttle_locked": bool(engine.throttle_locked),
                 "max_thrust_n": float(engine.max_thrust),
+                "vacuum_specific_impulse_s": float(engine.vacuum_specific_impulse),
             }
             for engine in active
         ],
@@ -350,14 +351,23 @@ def _summarize(report: dict) -> dict:
             (index for index, sample in enumerate(samples) if sample["thrust_n"] > 0.0),
             None,
         )
-        duration = max(
-            float(engine["finished_ut_s"]) - float(engine["command_ut_s"]), 1e-9
-        )
+        sample_dt = (
+            float(samples[-1]["ut_s"]) - float(samples[0]["ut_s"])
+        ) / max(len(samples) - 1, 1)
+        burn_duration = max(engine["ticks"] * sample_dt, 1e-9)
+        mass_flow = -engine["mass_delta_kg"] / burn_duration
+        reported_isp = engine["before"]["engines"][0]["vacuum_specific_impulse_s"]
         engine_summary = {
             "command_throttle": engine["command_throttle"],
             "peak_thrust_n": engine["peak_thrust_n"],
             "mass_delta_kg": engine["mass_delta_kg"],
-            "mass_flow_kg_s": -engine["mass_delta_kg"] / duration,
+            "burn_duration_s": burn_duration,
+            "mass_flow_kg_s": mass_flow,
+            "reported_vacuum_isp_s": reported_isp,
+            "effective_isp_s": engine["peak_thrust_n"]
+            / (mass_flow * 9.80665)
+            if mass_flow > 0
+            else None,
             "throttle_delay_ticks": first_thrust,
             "full_throttle_estimate_n": engine["peak_thrust_n"]
             / engine["command_throttle"],
