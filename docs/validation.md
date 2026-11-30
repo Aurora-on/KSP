@@ -67,6 +67,27 @@ correction should be limited and best-effort, and acceptance should use the
 observed state inside the envelope. The base save was restored and the game
 left paused. `reset_step_validated` remains `false`.
 
+## 2026-11-30 — Runtime reset envelope probe
+
+Using five seed-33 sampled S3 states per candidate, `KSPEnv.reset(initial_state=...)`
+was run once per state. It loaded the candidate base, applied one `Debug` state
+and checked the observed state against the declared envelope.
+
+| Candidate | Raw accepted | Raw observed clearance | Fixed precompensation accepted |
+| --- | --- | --- | --- |
+| two-stage | 0/5 | 31.7–73.1 m | 3/5 |
+| Apollo-like | 0/5 | 31.5–72.7 m | 3/5 |
+
+The single-application raw reset was below the `80–120 m` clearance envelope
+on every sample. The observed vertical speed was also about `3.9 m/s` more
+negative than requested, so several samples failed the `[-8, -3] m/s` range as
+well. A diagnostic fixed precompensation of `+50 m` clearance and `+4 m/s`
+vertical velocity accepted 3/5 per candidate; the failures were overshoot of
+the high-altitude samples and one near-boundary horizontal position. That fixed
+offset is not a correction design and does not make runtime reset task-grade.
+The base save was restored and the game left paused. `reset_step_validated`
+remains `false`.
+
 ## 2026-11-26 — Source-domain transfer sensitivity
 
 Using the 100 frozen **validation** starts, CPU revision `86465b4` evaluated 120 controller–condition pairs (12,000 episodes). Nominal online, BC-only and nominal scripted controllers each landed safely in target 100 times. Their mean returns reproduced 93.3988, 92.0332 and 92.1085. All 1,100 repeated episode records matched. Fuel-fraction conversion restored nominal outcome counts for all three, with a maximum absolute mean-return difference of 3.21e-8 (rounded).
