@@ -2,27 +2,30 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
-## 2026-11-30 — Apollo-like action-axis calibration
+## 2026-11-30 — Candidate action-axis calibration
 
-The Apollo-like base was unpaused for reversible control probes and then restored
-to the base and paused. The main engine at throttle `0.05` produced
-`3000.0` N, `-0.0889` kg of propellant per 0.1 s and showed a one-physics-tick
-throttle delay: the first sample after the command still had zero thrust.
+Both candidate bases were unpaused for reversible control probes, then restored
+and paused. The same KSP command convention appeared on both craft: positive
+`pitch`, `yaw` and `roll` produce task-body +X, +Y and +Z angular acceleration.
+This axis/sign mapping is the shared action convention.
 
-RCS pulses used input `0.5` for 10 physics ticks. After mapping the KSP body
-rate through the task reflection, the mean angular acceleration per normalized
-input was:
+RCS pulses used input `0.5` for 10 physics ticks. The clean, base-reloaded
+measurements gave:
 
-| KSP command | task-body axis | measured acceleration |
-| --- | --- | --- |
-| `pitch +` | +X | 0.715 rad/s² |
-| `yaw +` | +Y | 0.609 rad/s² |
-| `roll +` | +Z | 0.446 rad/s² |
+| Craft | pitch gain | yaw gain | roll gain |
+| --- | --- | --- | --- |
+| two-stage | 0.061 rad/s² | 0.063 rad/s² | 0.056 rad/s² |
+| Apollo-like | 0.792 rad/s² | 0.784 rad/s² | 0.501 rad/s² |
 
-Cross-axis components were below 0.034 rad/s². The measured mapping is therefore
-positive identity for the Apollo-like candidate: simulator `rcs_x/y/z` map to
-KSP `pitch/yaw/roll`. This must be revalidated after a final craft or control
-configuration change.
+Cross-axis components were below 0.034 rad/s² for Apollo-like and much smaller
+for the two-stage craft. The large gain difference is a craft/actuator
+calibration issue, not an action-axis convention difference.
+
+Main-engine throttle `0.05` produced `3000.0` N on Apollo-like and `12000.0` N
+on the two-stage craft. Both showed a one-physics-tick throttle delay. The
+two-stage probe also measured the response through four active engines. These
+are candidate measurements; the final craft and control configuration still
+need confirmation.
 
 ## 2026-11-30 — KSP interface consistency check
 

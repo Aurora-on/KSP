@@ -115,11 +115,14 @@ the task contract. It is read-only by default; `--execute` sends short pulses.
 
 The script writes `reports/control-response.json` when `--output` is given.
 
-The 2026-11-30 Apollo-like probe measured `pitch -> task +X`, `yaw -> task +Y`
-and `roll -> task +Z`, with about `0.72`, `0.61` and `0.45` rad/s² per unit
-input at `0.5` command. Main-engine throttle `0.05` produced `3000 N` with a
-one-physics-tick application delay. These values are candidate measurements;
-the final craft and control configuration still need confirmation.
+The 2026-11-30 probe measured the same axis convention on both candidates:
+`pitch -> task +X`, `yaw -> task +Y` and `roll -> task +Z`. The normalized
+gains were about `0.79/0.78/0.50` rad/s² (Apollo-like) and
+`0.061/0.063/0.056` rad/s² (two-stage). Main-engine throttle `0.05` produced
+`3000 N` and `12000 N` respectively, with a one-physics-tick application delay.
+The script writes a compact `summary` with the detected task axis, gain,
+mass flow and throttle delay. These values are candidate measurements; the
+final craft and control configuration still need confirmation.
 
 ## Candidate-scene measurement
 

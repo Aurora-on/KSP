@@ -251,10 +251,11 @@ class Action:
     ) -> "Action":
         """Map the simulator's ``[throttle, rcs_x, rcs_y, rcs_z]`` action.
 
-        The mapping was measured on the Apollo-like candidate: positive
-        ``rcs_pitch`` produces task-body +X angular acceleration, ``rcs_yaw``
-        produces +Y and ``rcs_roll`` produces +Z.  Revalidate this mapping
-        after a final craft or control-configuration change.
+        The KSP command convention was verified on both candidate craft:
+        positive ``rcs_pitch`` produces task-body +X angular acceleration,
+        ``rcs_yaw`` produces +Y and ``rcs_roll`` produces +Z.  This is the
+        action-axis convention; per-craft gain and delay measurements are kept
+        separately.
         """
 
         if not isinstance(values, (tuple, list)) or len(values) != 4:

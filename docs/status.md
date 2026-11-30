@@ -33,7 +33,7 @@ task contract, decision log or validation record. Follow the
 ## Open blockers
 
 - Final craft choice and measured craft parameters.
-- Final craft confirmation; Apollo-like action axes measured, two-stage craft and final actuator calibration pending.
+- Final craft confirmation; action-axis convention measured on both candidates; per-craft actuator gains and throttle delay remain calibration data.
 - Repeatable reset acceptance and fixed held-out bank.
 - KSP task-level safe landing under the frozen contract.
 
