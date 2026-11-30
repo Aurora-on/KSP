@@ -39,17 +39,18 @@ from .contracts import (
     require_defined,
     require_number,
 )
-from .geometry import (
-    Quaternion,
-    Vector3,
-    inverse_transform_body_vector,
-    normalize_quaternion,
-    quaternion_conjugate,
-    quaternion_from_unit_vectors,
-    rotate_vector,
-    transform_attitude,
-    transform_body_vector,
+from .frames import (
+    SURFACE_TO_TARGET,
+    Matrix3,
+    matrix_determinant,
+    matrix_multiply,
+    matrix_transpose,
+    matrix_vector,
+    transform_attitude as transform_attitude_task,
+    transform_body_angular_velocity,
+    transform_target_vector,
 )
+from .geometry import Vector3, quaternion_conjugate, rotate_vector
 from .initial_states import InitialState
 
 if TYPE_CHECKING:  # pragma: no cover - imported lazily at runtime
@@ -301,28 +302,70 @@ class KSPEnv:
         components = tuple(require_number(component, name) for component in value)
         return components  # type: ignore[return-value]
 
-    def _body_to_task_rotation(self) -> Quaternion:
+    def _target_frame_config(self) -> None:
         observation = self._observation_config()
-        value = observation.get("body_to_task_rotation_xyzw")
-        if is_tbd(value):
-            raise ConfigurationError("[observation].body_to_task_rotation_xyzw is TBD")
-        if not isinstance(value, (list, tuple)) or len(value) != 4:
+        target_frame = observation.get("target_frame")
+        if is_tbd(target_frame):
+            raise ConfigurationError("[observation].target_frame is TBD")
+        if target_frame != "east_north_up":
             raise ConfigurationError(
-                "[observation].body_to_task_rotation_xyzw must contain four numbers"
+                f"unsupported [observation].target_frame {target_frame!r}; "
+                "only 'east_north_up' is implemented"
             )
-        try:
-            quaternion = normalize_quaternion(
-                tuple(float(component) for component in value)  # type: ignore[arg-type]
-            )
-        except (TypeError, ValueError) as exc:
+        clearance = observation.get("clearance_reference")
+        if is_tbd(clearance):
+            raise ConfigurationError("[observation].clearance_reference is TBD")
+        if clearance != "contact_patch":
             raise ConfigurationError(
-                "[observation].body_to_task_rotation_xyzw must be a finite nonzero quaternion"
-            ) from exc
-        if not all(math.isfinite(component) for component in quaternion):
-            raise ConfigurationError(
-                "[observation].body_to_task_rotation_xyzw must be finite"
+                f"unsupported [observation].clearance_reference {clearance!r}; "
+                "only 'contact_patch' is implemented"
             )
-        return quaternion
+
+    def _body_to_task_reflection(self) -> Matrix3:
+        observation = self._observation_config()
+        value = observation.get("body_to_task_reflection")
+        if is_tbd(value) or value is None:
+            raise ConfigurationError(
+                "[observation].body_to_task_reflection is TBD; provide a 3x3 "
+                "KSP-body to task-body reflection matrix"
+            )
+        if not isinstance(value, (list, tuple)) or len(value) != 3:
+            raise ConfigurationError(
+                "[observation].body_to_task_reflection must be a 3x3 matrix"
+            )
+        rows = []
+        for row in value:
+            if not isinstance(row, (list, tuple)) or len(row) != 3:
+                raise ConfigurationError(
+                    "[observation].body_to_task_reflection must be a 3x3 matrix"
+                )
+            rows.append(
+                tuple(
+                    require_number(
+                        component,
+                        "[observation].body_to_task_reflection",
+                    )
+                    for component in row
+                )
+            )
+        matrix: Matrix3 = tuple(rows)  # type: ignore[assignment]
+        product = matrix_multiply(matrix, matrix_transpose(matrix))
+        identity = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+        if any(
+            abs(product[row][col] - identity[row][col]) > 1e-9
+            for row in range(3)
+            for col in range(3)
+        ):
+            raise ConfigurationError(
+                "[observation].body_to_task_reflection must be orthonormal"
+            )
+        determinant = matrix_determinant(matrix)
+        if abs(determinant + 1.0) > 1e-9:
+            raise ConfigurationError(
+                "[observation].body_to_task_reflection must be a reflection "
+                "(determinant -1) to convert the KSP left-handed body frame"
+            )
+        return matrix
 
     def _main_engine_fuel_resources(self) -> tuple[str, ...]:
         observation = self._observation_config()
@@ -361,7 +404,8 @@ class KSPEnv:
                 f"unsupported [observation].frame {frame!r}; only 'target_surface' is implemented"
             )
         self._main_engine_fuel_resources()
-        self._body_to_task_rotation()
+        self._target_frame_config()
+        self._body_to_task_reflection()
         self._target_coordinates()
 
     def _require_action_config(self) -> None:
@@ -410,15 +454,12 @@ class KSPEnv:
         if body is None:
             raise ConfigurationError(f"target body {body_name!r} is not present in this game")
         latitude, longitude, altitude = self._target_coordinates()
-        surface = body.surface_reference_frame(latitude, longitude, altitude)
-        # kRPC's surface frame is left-handed with x=up, y=north, z=east.
-        # Rotate it to a test-local frame with x=east, y=south, z=up.  A
-        # rotation preserves handedness; this test frame is therefore still
-        # left-handed and is not yet interchangeable with the simulator's
-        # right-handed target frame.
-        rotation = (math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0)
-        self._target_frame_cache = conn.space_center.ReferenceFrame.create_relative(
-            surface, rotation=rotation
+        # Keep kRPC's native surface frame (x=up, y=north, z=east).  The
+        # adapter reflects it to right-handed ENU when building observations;
+        # do not use a relative-frame rotation because rotation preserves the
+        # KSP left-handed orientation.
+        self._target_frame_cache = body.surface_reference_frame(
+            latitude, longitude, altitude
         )
         return self._target_frame_cache
 
@@ -527,14 +568,15 @@ class KSPEnv:
         return self._observe_vessel(self._require_flight())
 
     def _body_angular_velocity(
-        self, vessel: Any, frame: Any, body_to_task: Quaternion
+        self, vessel: Any, body_to_task: Matrix3
     ) -> Vector3:
         """Read body angular velocity relative to the non-rotating frame.
 
         kRPC's ``vessel.angular_velocity(vessel.reference_frame)`` is zero
         because that frame rotates with the vessel, while a target/surface
         frame returns components in that frame.  The task contract asks for
-        body rates, so rotate the inertial rate into the KSP body frame first.
+        body rates, so rotate the inertial rate into the KSP body frame first,
+        then apply the body reflection as a pseudovector.
         """
 
         non_rotating = vessel.orbit.body.non_rotating_reference_frame
@@ -543,13 +585,70 @@ class KSPEnv:
             float(value) for value in vessel.angular_velocity(non_rotating)
         )
         body_rate = rotate_vector(quaternion_conjugate(attitude), inertial_rate)
-        return transform_body_vector(body_rate, body_to_task)
+        return transform_body_angular_velocity(
+            body_rate, body_to_task=body_to_task
+        )
+
+    @staticmethod
+    def _contact_clearance_offset(vessel: Any) -> float:
+        """Return the lowest deployed-leg point below the KSP center of mass.
+
+        KSP reports the vessel center of mass; the task observation uses the
+        contact patch as z=0.  The leg bounding boxes are in the KSP vessel
+        body frame, whose +Y axis points up.  If the craft has no leg geometry,
+        fall back to zero and leave the offset as an explicit calibration gap.
+        """
+
+        offsets = []
+        try:
+            legs = vessel.parts.legs
+        except Exception:
+            legs = []
+        for leg in legs:
+            try:
+                box = leg.part.bounding_box(vessel.reference_frame)
+                offsets.append(max(0.0, -float(box.min[1])))
+            except Exception:
+                continue
+        return max(offsets) if offsets else 0.0
+
+    def _kinematics(self, vessel: Any) -> dict[str, Any]:
+        """Build target-frame kinematics shared by observation and tick sampling."""
+
+        frame = self._target_reference_frame()
+        body_to_task = self._body_to_task_reflection()
+        flight = vessel.flight(vessel.orbit.body.reference_frame)
+        position_surface = tuple(
+            float(value) for value in vessel.position(frame)
+        )
+        position_target = transform_target_vector(position_surface)
+        contact_offset = self._contact_clearance_offset(vessel)
+        clearance = max(0.0, float(flight.surface_altitude) - contact_offset)
+        position = (position_target[0], position_target[1], clearance)
+        velocity = transform_target_vector(
+            tuple(float(value) for value in vessel.velocity(frame))
+        )
+        attitude = transform_attitude_task(
+            tuple(float(value) for value in vessel.rotation(frame)),
+            body_to_task=body_to_task,
+        )
+        angular_velocity = self._body_angular_velocity(vessel, body_to_task)
+        return {
+            "position_m": position,
+            "velocity_m_s": velocity,
+            "attitude_quaternion": attitude,
+            "angular_velocity_rad_s": angular_velocity,
+            "surface_altitude_m": float(flight.surface_altitude),
+            "contact_clearance_offset_m": contact_offset,
+            "speed_m_s": math.sqrt(sum(value * value for value in velocity)),
+            "angular_speed_rad_s": math.sqrt(
+                sum(value * value for value in angular_velocity)
+            ),
+        }
 
     def _observe_vessel(self, vessel: Any) -> Observation:
-        frame = self._target_reference_frame()
         fuel_resources = self._main_engine_fuel_resources()
-        body_to_task = self._body_to_task_rotation()
-
+        kinematics = self._kinematics(vessel)
         resources = vessel.resources
         density_by_name: dict[str, float] = {}
         for resource in resources.all:
@@ -569,14 +668,10 @@ class KSPEnv:
             )
 
         return Observation(
-            position_m=tuple(float(value) for value in vessel.position(frame)),
-            velocity_m_s=tuple(float(value) for value in vessel.velocity(frame)),
-            attitude_quaternion=transform_attitude(
-                tuple(float(value) for value in vessel.rotation(frame)), body_to_task
-            ),
-            angular_velocity_rad_s=self._body_angular_velocity(
-                vessel, frame, body_to_task
-            ),
+            position_m=kinematics["position_m"],
+            velocity_m_s=kinematics["velocity_m_s"],
+            attitude_quaternion=kinematics["attitude_quaternion"],
+            angular_velocity_rad_s=kinematics["angular_velocity_rad_s"],
             main_engine_fuel=math.fsum(fuel_amounts_kg),
         )
 
@@ -911,12 +1006,7 @@ class KSPEnv:
     def _tick_sample(self, conn: Any, vessel: Any, ut: float) -> dict[str, Any]:
         parts = vessel.parts
         legs = parts.legs
-        frame = self._target_reference_frame()
-        body_to_task = self._body_to_task_rotation()
-        flight = vessel.flight(frame)
-        position = tuple(float(value) for value in vessel.position(frame))
-        velocity = tuple(float(value) for value in vessel.velocity(frame))
-        angular_velocity = self._body_angular_velocity(vessel, frame, body_to_task)
+        kinematics = self._kinematics(vessel)
         sample = {
             "ut_s": ut,
             "situation": _enum_name(vessel.situation),
@@ -924,18 +1014,16 @@ class KSPEnv:
             "leg_count": len(legs),
             "grounded_legs": sum(leg.is_grounded for leg in legs),
             "broken_legs": sum(_enum_name(leg.state) == "broken" for leg in legs),
-            "position_m": position,
-            "surface_altitude_m": float(flight.surface_altitude),
-            "velocity_m_s": velocity,
-            "attitude_quaternion": transform_attitude(
-                tuple(float(value) for value in vessel.rotation(frame)),
-                body_to_task,
-            ),
-            "angular_velocity_rad_s": angular_velocity,
-            "speed_m_s": math.sqrt(sum(value * value for value in velocity)),
-            "angular_speed_rad_s": math.sqrt(
-                sum(value * value for value in angular_velocity)
-            ),
+            "position_m": kinematics["position_m"],
+            "surface_altitude_m": kinematics["surface_altitude_m"],
+            "velocity_m_s": kinematics["velocity_m_s"],
+            "attitude_quaternion": kinematics["attitude_quaternion"],
+            "angular_velocity_rad_s": kinematics["angular_velocity_rad_s"],
+            "speed_m_s": kinematics["speed_m_s"],
+            "angular_speed_rad_s": kinematics["angular_speed_rad_s"],
+            "contact_clearance_offset_m": kinematics[
+                "contact_clearance_offset_m"
+            ],
         }
         if self._read_ut(conn) != ut:
             raise TickError("tick hold expired during raw telemetry")
@@ -1229,8 +1317,6 @@ class KSPEnv:
         conn = self._require_connection()
         self._require_observation_config()
         self._require_flight()
-        frame = self._target_reference_frame()
-        body_to_task = self._body_to_task_rotation()
         position = self._require_vector3(position_m, "position_m")
         velocity = self._require_vector3(velocity_m_s, "velocity_m_s")
         body_z = self._require_vector3(body_z_direction, "body_z_direction")
@@ -1272,20 +1358,17 @@ class KSPEnv:
             conn.krpc.paused = False
             if fill_resources:
                 conn.debug.fill_all_resources()
-            # set_direction controls the KSP vessel's +Y axis.  Convert the
-            # requested task +Z direction into the corresponding KSP +Y
-            # direction through the fixed body-to-task rotation.
-            task_z = body_z
-            ksp_y_in_task = rotate_vector(body_to_task, (0.0, 1.0, 0.0))
-            task_to_target = quaternion_from_unit_vectors((0.0, 0.0, 1.0), task_z)
-            ksp_y_in_target = rotate_vector(task_to_target, ksp_y_in_task)
-            conn.debug.set_velocity(velocity, frame)
-            conn.debug.set_direction(ksp_y_in_target, roll, frame)
-            conn.debug.set_angular_velocity(angular, frame)
-            conn.debug.set_position(position, frame)
-            conn.krpc.paused = True
-
-            pre_observation = self.observe()
+            pre_observation = self._write_initial_state(
+                vessel,
+                InitialState(
+                    clearance_m=position[2],
+                    position_m=position,
+                    velocity_m_s=velocity,
+                    body_z_direction=body_z,
+                    roll_deg=roll,
+                    angular_velocity_rad_s=angular,
+                ),
+            )
             pre_state = self._snapshot_state(pre_observation)
             can_save_after = bool(conn.space_center.can_save)
             conn.space_center.save(save_name)
@@ -1385,21 +1468,15 @@ class KSPEnv:
             raise ResetError(str(exc)) from exc
         return started, scene, vessel, int(conn.krpc.game_state_loads)
 
-    def _apply_initial_state(self, initial_state: InitialState) -> Observation:
-        """Apply a sampled task-frame state with kRPC ``Debug``.
+    def _write_initial_state(
+        self, vessel: Any, initial_state: InitialState
+    ) -> Observation:
+        """Write a task-frame initial state through kRPC ``Debug``."""
 
-        The base save must already be loaded.  Position is the target-frame
-        center-of-mass position, not the contact-patch clearance; the latter
-        remains a task decision.  Angular velocity is written last because a
-        position debug call can clear it.
-        """
-
-        if not isinstance(initial_state, InitialState):
-            raise ConfigurationError("initial_state must be an InitialState")
         conn = self._require_connection()
-        self._require_flight()
         frame = self._target_reference_frame()
-        body_to_task = self._body_to_task_rotation()
+        body_to_task = self._body_to_task_reflection()
+        offset = self._contact_clearance_offset(vessel)
 
         body_z = initial_state.body_z_direction
         norm = math.sqrt(sum(value * value for value in body_z))
@@ -1407,18 +1484,37 @@ class KSPEnv:
             raise ConfigurationError("initial_state.body_z_direction must not be zero")
         body_z = tuple(value / norm for value in body_z)
 
-        ksp_y_in_task = rotate_vector(body_to_task, (0.0, 1.0, 0.0))
-        task_to_target = quaternion_from_unit_vectors((0.0, 0.0, 1.0), body_z)
-        ksp_y_in_target = rotate_vector(task_to_target, ksp_y_in_task)
+        # Task target -> KSP surface is the same reflection as the inverse.
+        position_surface = matrix_vector(
+            SURFACE_TO_TARGET,
+            (
+                initial_state.position_m[0],
+                initial_state.position_m[1],
+                initial_state.clearance_m + offset,
+            ),
+        )
+        velocity_surface = matrix_vector(
+            SURFACE_TO_TARGET, initial_state.velocity_m_s
+        )
+        # KSP Debug.set_direction controls the vessel +Y axis, which is task +Z.
+        direction_surface = matrix_vector(SURFACE_TO_TARGET, body_z)
+        angular_ksp_body = transform_body_angular_velocity(
+            initial_state.angular_velocity_rad_s,
+            body_to_task=body_to_task,
+        )
 
         try:
             conn.krpc.paused = False
-            conn.debug.set_position(initial_state.position_m, frame)
-            conn.debug.set_velocity(initial_state.velocity_m_s, frame)
-            conn.debug.set_direction(ksp_y_in_target, initial_state.roll_deg, frame)
-            conn.debug.set_angular_velocity(
-                initial_state.angular_velocity_rad_s, frame
+            conn.debug.set_position(position_surface, frame)
+            conn.debug.set_velocity(velocity_surface, frame)
+            conn.debug.set_direction(
+                direction_surface, initial_state.roll_deg, frame
             )
+            # Read the attitude after set_direction; convert desired task-body
+            # rates to surface components for Debug.set_angular_velocity.
+            attitude_surface = tuple(float(value) for value in vessel.rotation(frame))
+            angular_surface = rotate_vector(attitude_surface, angular_ksp_body)
+            conn.debug.set_angular_velocity(angular_surface, frame)
         except Exception as exc:
             raise ResetError(f"could not apply runtime initial state: {exc}") from exc
         finally:
@@ -1427,6 +1523,24 @@ class KSPEnv:
             except Exception:
                 pass
         return self.observe()
+
+    def apply_initial_state(self, initial_state: InitialState) -> Observation:
+        """Apply a task-frame initial state to the active vessel.
+
+        The base save must already be loaded.  ``clearance_m`` is contact-patch
+        clearance; the adapter adds the measured gear offset when writing the
+        KSP center of mass.  Angular velocity is written last because a
+        position debug call can clear it.  The returned observation is the
+        authoritative post-application state.
+        """
+
+        if not isinstance(initial_state, InitialState):
+            raise ConfigurationError("initial_state must be an InitialState")
+        self._require_observation_config()
+        return self._write_initial_state(self._require_flight(), initial_state)
+
+    def _apply_initial_state(self, initial_state: InitialState) -> Observation:
+        return self.apply_initial_state(initial_state)
 
     def reset(
         self,

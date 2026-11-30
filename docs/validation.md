@@ -5,22 +5,28 @@ This page records measured evidence only. Current task values are in [`configs/m
 ## 2026-11-30 — KSP interface consistency check
 
 The current Apollo-like base was inspected read-only and left paused. The
-target-frame axes were verified with kRPC `transform_direction` as
-`x=east, y=south, z=up`. KSP/kRPC use a left-handed coordinate system; this
-basis is left-handed, whereas the simulator is right-handed. The handedness
-conversion and a shared target frame remain unresolved. The live observation returned position
-`(-0.0472, -0.0026, 86.3412)` m, surface altitude `86.3399` m, main-engine fuel
-`1700.0` kg and quaternion `xyzw=(1.460e-06, 4.798e-06, -0.707104, 0.707109)`.
-`Observation.as_vector()` reorders that quaternion to
-`wxyz=(0.707109, 1.460e-06, 4.798e-06, -0.707104)`. Body angular velocity is
-now read from the non-rotating frame and rotated into the body; the live value
-was about `1e-5` rad/s.
+adapter now reflects kRPC's left-handed surface frame into the simulator's
+right-handed ENU target frame. The live observation returned contact-patch
+position `(-0.0472, 0.00265, 85.0129)` m, surface altitude `86.3295` m and a
+deployed-leg offset `1.31667` m. Main-engine fuel was `1700.0` kg; the
+body-to-target quaternion was `xyzw=(-9.038e-07, -1.935e-06, 0.707106, 0.707108)`
+and `Observation.as_vector()` emitted `wxyz=(0.707108, -9.038e-07, -1.935e-06, 0.707106)`.
+Body angular velocity, read from the non-rotating frame and reflected into the
+task body, was about `(-5.01e-06, -1.05e-07, -2.35e-06)` rad/s. Task tilt was
+`0.000245`°.
+
+The 14-wide KSP vector was passed through `mun_lander.state.LanderState` and
+compared with `LanderState.observation()`. The maximum absolute component
+difference was `1.59e-06` (float32 storage), and both the KSP and simulator tilt
+computations returned `0.000244713`°. `ScriptedController` accepted the vector
+without an interface error. This verifies observation layout, frame and
+quaternion order; it does not validate actuator axes or KSP dynamics.
 
 A runtime reset was attempted from the base with a requested state of
 `position=(1.0, 2.0, 100.0)` m, `velocity=(0.5, -0.5, -5.0)` m/s and angular
 velocity `(0.01, -0.02, 0.03)` rad/s. The observed state was
-`position=(2.215, 0.767, 51.224)` m, `velocity=(0.497, -0.500, -8.897)` m/s and
-angular velocity `(0.0131, 0.0179, 0.0290)` rad/s. Debug calls advanced the
+`position=(2.211, 0.780, 51.468)` m, `velocity=(0.499, -0.500, -8.894)` m/s and
+angular velocity `(0.0078, -0.0197, 0.0266)` rad/s. Debug calls advanced the
 state, so raw runtime reset is not yet a task-grade reset; bounded correction
 and tolerance acceptance remain open. The base save was restored and the game
 left paused.
@@ -65,7 +71,7 @@ fuel:                450.0
 ```
 
 The task-frame tilt was therefore effectively upright, confirming the fixed
-`body_to_task_rotation_xyzw` mapping in the test profile. The generated test
+test body mapping. The generated test
 save was removed and the game was restored to `Mun landing-100m`. A separate
 `reset(save_name="Mun landing-100m")` also succeeded while `can_save=False`,
 confirming that the load path does not depend on the save restriction. This is a
@@ -105,7 +111,7 @@ and an RMS residual of 0.054 m. A wider check found the terrain rising to about
 100 m within 10 m to the north, so the point is next to a steep rise rather
 than on an unqualified flat site. The craft used for the base snapshot reported
 80.852 m surface altitude. The configured target altitude is still 0 m, and the
-clearance reference remains `TBD`.
+clearance convention was still open at that time.
 
 A coarse 151-point scan along the equator from longitude 139.0° to 140.5° found
 the lowest 5 m-grid slope at latitude 0°, longitude 140.5°: 2.623°, with 1.23 m
@@ -228,7 +234,7 @@ total mass of the configured main-engine propellants in kg. For this craft the
 configured LiquidFuel and Oxidizer correspond to 5,000 kg. The adapter now sums
 amount × density; a live read-only `observe()` of the loaded candidate returned
 `main_engine_fuel=5000.0` kg. The opt-in live reset/step test also passed with
-the new field. Normalization and the target clearance reference remain `TBD`. This is candidate measurement
+the new field. Normalization and the target clearance convention were still open at that time. This is candidate measurement
 evidence, not a frozen task scene; the three readiness flags remain `false`.
 
 ## 2026-11-25 — Integrated contact and snapshot check

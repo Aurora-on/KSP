@@ -36,8 +36,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from ksp_env import KSPConnectionError, KSPEnv, load_config
-from ksp_env.geometry import quaternion_from_unit_vectors, rotate_vector
+from ksp_env import InitialState, KSPConnectionError, KSPEnv, load_config
 from ksp_env.initial_states import sample_bank
 
 
@@ -109,35 +108,28 @@ def _apply_runtime_state(
     body_z_direction,
     angular_velocity_rad_s,
 ) -> tuple[dict, any, any]:
-    conn = env.connection
-    vessel = conn.space_center.active_vessel
-    frame = env._target_reference_frame()
-    body_to_task = env._body_to_task_rotation()
-    position = (
-        state.position_m[0] + position_offset[0],
-        state.position_m[1] + position_offset[1],
-        state.clearance_m + altitude_offset_m + position_offset[2],
+    vessel = env.connection.space_center.active_vessel
+    state_to_apply = InitialState(
+        clearance_m=(
+            state.clearance_m + altitude_offset_m + position_offset[2]
+        ),
+        position_m=(
+            state.position_m[0] + position_offset[0],
+            state.position_m[1] + position_offset[1],
+            state.clearance_m,
+        ),
+        velocity_m_s=(
+            state.velocity_m_s[0] + velocity_offset[0],
+            state.velocity_m_s[1] + velocity_offset[1],
+            state.velocity_m_s[2]
+            + vertical_velocity_offset_m_s
+            + velocity_offset[2],
+        ),
+        body_z_direction=body_z_direction,
+        roll_deg=state.roll_deg,
+        angular_velocity_rad_s=angular_velocity_rad_s,
     )
-    velocity = (
-        state.velocity_m_s[0] + velocity_offset[0],
-        state.velocity_m_s[1] + velocity_offset[1],
-        state.velocity_m_s[2]
-        + vertical_velocity_offset_m_s
-        + velocity_offset[2],
-    )
-    ksp_y_in_task = rotate_vector(body_to_task, (0.0, 1.0, 0.0))
-    task_to_target = quaternion_from_unit_vectors((0.0, 0.0, 1.0), body_z_direction)
-    ksp_y_in_target = rotate_vector(task_to_target, ksp_y_in_task)
-    conn.krpc.paused = False
-    # Set position first; set angular velocity last so the position debug call
-    # does not clear it. The saved-snapshot path still zeroes angular rate on
-    # load, but the runtime reset path can preserve it.
-    conn.debug.set_position(position, frame)
-    conn.debug.set_velocity(velocity, frame)
-    conn.debug.set_direction(ksp_y_in_target, state.roll_deg, frame)
-    conn.debug.set_angular_velocity(angular_velocity_rad_s, frame)
-    conn.krpc.paused = True
-    observation = env.observe()
+    observation = env.apply_initial_state(state_to_apply)
     observed = {
         "position_m": list(observation.position_m),
         "velocity_m_s": list(observation.velocity_m_s),
@@ -147,7 +139,6 @@ def _apply_runtime_state(
     }
     flight = vessel.flight(vessel.orbit.body.reference_frame)
     return observed, vessel, flight
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -263,7 +254,7 @@ def main() -> int:
                             body_z_direction=requested_body_z,
                             angular_velocity_rad_s=requested_angular,
                         )
-                        observed_clearance = float(flight.surface_altitude)
+                        observed_clearance = float(observed["position_m"][2])
                         envelope = _envelope_check(observed, observed_clearance, scenario)
                         attempts.append({
                             "attempt": attempt + 1,
@@ -349,8 +340,8 @@ def main() -> int:
                         )
                         vessel = conn.space_center.active_vessel
                         flight = vessel.flight(vessel.orbit.body.reference_frame)
-                        observed_clearance = float(flight.surface_altitude)
                         observed = info.observed
+                        observed_clearance = float(observed["position_m"][2])
                         envelope = _envelope_check(
                             observed, observed_clearance, scenario
                         )

@@ -25,14 +25,15 @@ task contract, decision log or validation record. Follow the
 - KSP load resets vessel angular velocity to zero. Persisted snapshots therefore
   start with effective zero angular velocity; this is a documented KSP-specific
   behavior, not a match to the S3 angular-velocity distribution.
+- Observations now use right-handed ENU, contact-patch clearance and the
+  configured KSP body reflection; runtime reset still needs bounded correction.
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 
 ## Open blockers
 
 - Final craft choice and measured craft parameters.
-- Target local frame, left/right-handed conversion and clearance reference.
-- RCS axis mapping, throttle delay and actuator calibration.
+- Craft-specific body mapping, RCS axis mapping, throttle delay and actuator calibration.
 - Repeatable reset acceptance and fixed held-out bank.
 - KSP task-level safe landing under the frozen contract.
 

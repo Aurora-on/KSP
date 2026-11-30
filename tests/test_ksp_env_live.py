@@ -9,6 +9,7 @@ not need a running game. The reset/step case loads a save and writes controls;
 the current Mun test save is in orbit, so live touchdown detection is not covered.
 """
 
+import math
 import os
 import unittest
 from pathlib import Path
@@ -37,6 +38,35 @@ class LiveAdapterTests(unittest.TestCase):
             self.assertGreaterEqual(state["ut_s"], 0.0)
             self.assertTrue(state["vessel_name"])
             self.assertTrue(state["body_name"])
+        finally:
+            env.close()
+
+    def test_observation_matches_simulator_layout(self):
+        try:
+            import numpy as np
+            from mun_lander.math3d import tilt_angle
+            from mun_lander.state import LanderState
+        except ImportError as exc:
+            self.skipTest(f"simulator package not installed: {exc}")
+        env = KSPEnv.from_config(TEST_CONFIG)
+        try:
+            env.connect()
+            observation = env.observe()
+            state = LanderState(
+                position=np.asarray(observation.position_m),
+                velocity=np.asarray(observation.velocity_m_s),
+                quaternion=np.asarray(observation.attitude_quaternion_wxyz),
+                angular_velocity=np.asarray(observation.angular_velocity_rad_s),
+                fuel=observation.main_engine_fuel,
+            )
+            expected = np.asarray(observation.as_vector(), dtype=np.float64)
+            actual = state.observation().astype(np.float64)
+            np.testing.assert_allclose(actual, expected, rtol=0.0, atol=2e-5)
+            self.assertAlmostEqual(
+                tilt_angle(state.quaternion),
+                math.radians(env._tilt_deg(observation.attitude_quaternion)),
+                places=6,
+            )
         finally:
             env.close()
 

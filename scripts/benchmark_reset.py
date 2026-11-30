@@ -28,8 +28,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from ksp_env import KSPConnectionError, KSPEnv
-from ksp_env.geometry import rotate_vector, quaternion_from_unit_vectors
+from ksp_env import InitialState, KSPConnectionError, KSPEnv
 
 
 def _enum_name(value) -> str:
@@ -77,40 +76,27 @@ def load_and_measure(env: KSPEnv, save_name: str) -> dict:
 
 
 def apply_state(env: KSPEnv, desired: dict, *, altitude_offset: float, velocity_offset: float) -> dict:
-    conn = env.connection
-    vessel = conn.space_center.active_vessel
-    frame = env._target_reference_frame()
-    body_to_task = env._body_to_task_rotation()
-    desired_position = (
-        desired["position_m"][0],
-        desired["position_m"][1],
-        desired["position_m"][2] + altitude_offset,
+    state = InitialState(
+        clearance_m=desired["clearance_m"] + altitude_offset,
+        position_m=desired["position_m"],
+        velocity_m_s=(
+            desired["velocity_m_s"][0],
+            desired["velocity_m_s"][1],
+            desired["velocity_m_s"][2] + velocity_offset,
+        ),
+        body_z_direction=desired["body_z_direction"],
+        roll_deg=desired["roll_deg"],
+        angular_velocity_rad_s=desired["angular_velocity_rad_s"],
     )
-    desired_velocity = (
-        desired["velocity_m_s"][0],
-        desired["velocity_m_s"][1],
-        desired["velocity_m_s"][2] + velocity_offset,
-    )
-    task_z = desired["body_z_direction"]
-    ksp_y_in_task = rotate_vector(body_to_task, (0.0, 1.0, 0.0))
-    task_to_target = quaternion_from_unit_vectors((0.0, 0.0, 1.0), task_z)
-    ksp_y_in_target = rotate_vector(task_to_target, ksp_y_in_task)
-
     started = time.perf_counter()
-    conn.krpc.paused = False
-    conn.debug.set_velocity(desired_velocity, frame)
-    conn.debug.set_direction(ksp_y_in_target, desired["roll_deg"], frame)
-    conn.debug.set_angular_velocity(desired["angular_velocity_rad_s"], frame)
-    conn.debug.set_position(desired_position, frame)
-    conn.krpc.paused = True
+    env.apply_initial_state(state)
     elapsed = time.perf_counter() - started
     return {"elapsed_s": elapsed, "observed": snapshot(env)}
-
 
 def errors(observed: dict, desired: dict) -> dict:
     dx = observed["position_m"][0] - desired["position_m"][0]
     dy = observed["position_m"][1] - desired["position_m"][1]
-    dz = observed["surface_altitude_m"] - desired["clearance_m"]
+    dz = observed["position_m"][2] - desired["clearance_m"]
     dvx = observed["velocity_m_s"][0] - desired["velocity_m_s"][0]
     dvy = observed["velocity_m_s"][1] - desired["velocity_m_s"][1]
     dvz = observed["velocity_m_s"][2] - desired["velocity_m_s"][2]

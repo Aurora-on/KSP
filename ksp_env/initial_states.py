@@ -1,8 +1,8 @@
 """Pure samplers for the frozen KSP descent initial-state distribution.
 
-The sampler uses the ranges in ``configs/mun_landing.toml``.  It only creates
-target-frame requests; applying them to KSP and recording the observed state is
-the live bank generator's job.
+The sampler uses the ranges in ``configs/mun_landing.toml``.  It creates
+right-handed target-frame requests; applying them to KSP and recording the
+observed state is the live bank generator's job.
 """
 
 from __future__ import annotations
@@ -17,10 +17,12 @@ from .geometry import Vector3
 
 @dataclass(frozen=True)
 class InitialState:
-    """A requested initial state in the target frame.
+    """A requested initial state in the right-handed task target frame.
 
-    ``position_m`` is ``(east, south, up)`` relative to the target surface.
-    ``body_z_direction`` is the requested task body +z axis in the target frame.
+    ``position_m`` is ``(east, north, up)`` relative to the target contact
+    patch. ``clearance_m`` is the contact-patch clearance. ``body_z_direction``
+    is the requested task body +z axis in the target frame, and
+    ``angular_velocity_rad_s`` is expressed in the task body frame.
     """
 
     clearance_m: float
