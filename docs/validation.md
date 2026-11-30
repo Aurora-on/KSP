@@ -98,8 +98,15 @@ observed `(72.62, 19.02, 7.93)` and the second `(63.97, 19.02, 7.93)`. Each
 call advanced UT by about `2.5 s` while the vessel retained its downward
 velocity, consistent with motion during the blocking RPC rather than a lost
 teleport. Calling `set_position` while paused blocked and was not a usable
-workaround. The game restored `gravity_multiplier = 1.0`, reloaded the base and
-left it paused. `reset_step_validated` remains `false`.
+workaround.
+
+Zeroing velocity first was also tested. `Debug.set_velocity((0, 0, 0))` left
+the task-frame vertical speed at `-3.58 m/s`; three further zero calls settled
+at `-3.55 m/s`, and the vessel still dropped about `4.7 m` per call. Setting
+the sampled desired velocity afterward produced `-7.09 m/s`, consistent with
+the residual adding to the request. Zero-first ordering alone therefore did
+not fix the reset. The game restored `gravity_multiplier = 1.0`, reloaded the
+base and left it paused. `reset_step_validated` remains `false`.
 
 ## 2026-11-26 — Source-domain transfer sensitivity
 
