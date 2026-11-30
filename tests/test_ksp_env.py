@@ -322,6 +322,7 @@ class _FakeResources:
 
 class _FakeBody:
     name = "Kerbin"
+    non_rotating_reference_frame = "non_rotating"
 
     def surface_reference_frame(self, latitude, longitude, altitude):
         return (latitude, longitude, altitude)
@@ -871,6 +872,15 @@ class StepSequencingTests(unittest.TestCase):
         ]
         observation = env.observe()
         self.assertEqual(observation.main_engine_fuel, 80.0)
+        env.close()
+
+    def test_observation_reads_angular_velocity_from_the_nonrotating_frame(self):
+        env, connection = self.make_env(nominal=True)
+        connection.space_center.active_vessel.angular_velocity = (
+            lambda frame: (1.0, 2.0, 3.0)
+        )
+        observation = env.observe()
+        self.assertEqual(observation.angular_velocity_rad_s, (1.0, 2.0, 3.0))
         env.close()
 
     def test_reset_loads_named_save_and_observes(self):

@@ -44,6 +44,7 @@ from .geometry import (
     Vector3,
     inverse_transform_body_vector,
     normalize_quaternion,
+    quaternion_conjugate,
     quaternion_from_unit_vectors,
     rotate_vector,
     transform_attitude,
@@ -439,6 +440,12 @@ class KSPEnv:
         frame = body.reference_frame
         flight = vessel.flight(frame)
         control = vessel.control
+        non_rotating = body.non_rotating_reference_frame
+        body_attitude = tuple(float(value) for value in vessel.rotation(non_rotating))
+        inertial_rate = tuple(
+            float(value) for value in vessel.angular_velocity(non_rotating)
+        )
+        body_rate = rotate_vector(quaternion_conjugate(body_attitude), inertial_rate)
 
         resources = {}
         try:
@@ -481,9 +488,7 @@ class KSPEnv:
             "position_body_m": [float(value) for value in vessel.position(frame)],
             "velocity_body_m_s": [float(value) for value in vessel.velocity(frame)],
             "attitude_body_quaternion_xyzw": [float(value) for value in vessel.rotation(frame)],
-            "angular_velocity_body_rad_s": [
-                float(value) for value in vessel.angular_velocity(frame)
-            ],
+            "angular_velocity_body_rad_s": [float(value) for value in body_rate],
             "surface_altitude_m": float(flight.surface_altitude),
             "surface_speed_m_s": float(flight.speed),
             "vertical_speed_m_s": float(flight.vertical_speed),
@@ -521,6 +526,25 @@ class KSPEnv:
                 raise
         return self._observe_vessel(self._require_flight())
 
+    def _body_angular_velocity(
+        self, vessel: Any, frame: Any, body_to_task: Quaternion
+    ) -> Vector3:
+        """Read body angular velocity relative to the non-rotating frame.
+
+        kRPC's ``vessel.angular_velocity(vessel.reference_frame)`` is zero
+        because that frame rotates with the vessel, while a target/surface
+        frame returns components in that frame.  The task contract asks for
+        body rates, so rotate the inertial rate into the KSP body frame first.
+        """
+
+        non_rotating = vessel.orbit.body.non_rotating_reference_frame
+        attitude = tuple(float(value) for value in vessel.rotation(non_rotating))
+        inertial_rate = tuple(
+            float(value) for value in vessel.angular_velocity(non_rotating)
+        )
+        body_rate = rotate_vector(quaternion_conjugate(attitude), inertial_rate)
+        return transform_body_vector(body_rate, body_to_task)
+
     def _observe_vessel(self, vessel: Any) -> Observation:
         frame = self._target_reference_frame()
         fuel_resources = self._main_engine_fuel_resources()
@@ -550,9 +574,8 @@ class KSPEnv:
             attitude_quaternion=transform_attitude(
                 tuple(float(value) for value in vessel.rotation(frame)), body_to_task
             ),
-            angular_velocity_rad_s=transform_body_vector(
-                tuple(float(value) for value in vessel.angular_velocity(frame)),
-                body_to_task,
+            angular_velocity_rad_s=self._body_angular_velocity(
+                vessel, frame, body_to_task
             ),
             main_engine_fuel=math.fsum(fuel_amounts_kg),
         )
@@ -893,10 +916,7 @@ class KSPEnv:
         flight = vessel.flight(frame)
         position = tuple(float(value) for value in vessel.position(frame))
         velocity = tuple(float(value) for value in vessel.velocity(frame))
-        angular_velocity = transform_body_vector(
-            tuple(float(value) for value in vessel.angular_velocity(frame)),
-            body_to_task,
-        )
+        angular_velocity = self._body_angular_velocity(vessel, frame, body_to_task)
         sample = {
             "ut_s": ut,
             "situation": _enum_name(vessel.situation),
