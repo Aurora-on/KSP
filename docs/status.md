@@ -33,7 +33,7 @@ task contract, decision log or validation record. Follow the
 ## Open blockers
 
 - Final craft choice and measured craft parameters.
-- Craft-specific body mapping, RCS axis mapping, throttle delay and actuator calibration.
+- Final craft confirmation; action-axis convention measured on both candidates; per-craft actuator gains and throttle delay remain calibration data.
 - Repeatable reset acceptance and fixed held-out bank.
 - KSP task-level safe landing under the frozen contract.
 

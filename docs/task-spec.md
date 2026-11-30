@@ -39,7 +39,14 @@ Do not hide an autopilot or attitude controller inside the environment. If one i
 
 - RCS pitch, yaw and roll commands.
 - Main-engine throttle in `[0, 1]`.
-- RCS semantics and action scaling still require calibration. The nominal control interval is 0.1 s of game time.
+The candidate-craft probes measured the same axis convention on both the two-stage and Apollo-like landers: positive `rcs_pitch` produces task-body +X angular acceleration, `rcs_yaw` produces +Y and `rcs_roll` produces +Z. This axis/sign mapping is the shared action convention; the gains below are craft-specific. The nominal control interval is 0.1 s of game time.
+
+| Craft | pitch gain | yaw gain | roll gain |
+| --- | --- | --- | --- |
+| two-stage | 0.061 rad/s² | 0.063 rad/s² | 0.056 rad/s² |
+| Apollo-like | 0.792 rad/s² | 0.609 rad/s² | 0.501 rad/s² |
+
+Gains and throttle delay remain actuator-calibration data, not part of the 4-wide action interface.
 - The action is held for one fixed control interval. Wall-clock timing is not a substitute for simulation-time stepping.
 - An inner-loop autopilot is disabled by default; any exception MUST be recorded in the experiment configuration.
 

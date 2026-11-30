@@ -2,6 +2,38 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-11-30 — Candidate action-axis calibration
+
+Both candidate bases were unpaused for reversible control probes, then restored
+and paused. The same KSP command convention appeared on both craft: positive
+`pitch`, `yaw` and `roll` produce task-body +X, +Y and +Z angular acceleration.
+This axis/sign mapping is the shared action convention.
+
+RCS pulses used input `0.5` for 10 physics ticks. The clean, base-reloaded
+measurements gave:
+
+| Craft | pitch gain | yaw gain | roll gain |
+| --- | --- | --- | --- |
+| two-stage | 0.061 rad/s² | 0.063 rad/s² | 0.056 rad/s² |
+| Apollo-like | 0.792 rad/s² | 0.609 rad/s² | 0.501 rad/s² |
+
+Cross-axis components were below 0.034 rad/s² for Apollo-like and much smaller
+for the two-stage craft. The large gain difference is a craft/actuator
+calibration issue, not an action-axis convention difference.
+
+Main-engine throttle `0.05` produced `3000.0` N on Apollo-like and `12000.0` N
+on the two-stage craft. Both showed a one-physics-tick throttle delay. The API
+reports one `60 kN` engine on Apollo-like and four `60 kN` engines plus Isp
+`345 s` on the two-stage craft; the measured thrust is linear in the command.
+
+The probe-derived mass flow was `0.889 kg/s` and `3.555 kg/s`. The
+thrust/Isp reference values are `0.887 kg/s` and `3.547 kg/s`; the effective
+Isp from the measured mass flow is `344.24 s` for both, about 0.22% below the
+reported `345 s`. LiquidFuel/Oxidizer mass deltas agree with the measured
+vehicle mass change within about 0.2%. Mass flow is therefore a derived
+quantity, not a separate direct kRPC property. These are candidate
+measurements; the final craft and control configuration still need confirmation.
+
 ## 2026-11-30 — KSP interface consistency check
 
 The current Apollo-like base was inspected read-only and left paused. The
