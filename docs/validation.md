@@ -2,6 +2,10 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-01 — Apollo scripted baseline on 100 fixed simulator starts
+
+The scripted controller landed safely inside 5 m on all 100 fixed test starts (seed 2026, manifest `49b5b8a90e38eb6895d02a2581f0b8132c6b1b851879a82b511acc5ad0645ba4`). First-touch speed averaged 0.657 m/s and reached 0.837 m/s at its maximum. Mean landing error was 1.285 m. The mean main and RCS consumption was 75.309 and 1.514 kg. On 10 starts, zero control produced 10 crashes and random control produced eight crashes and two boundary exits. The scripted controller also landed safely in target on 90/90 independent engineering sweep episodes. [Reproduce the baseline and see the sweep scope](../simulator/docs/VALIDATION.md)
+
 ## 2026-12-01 — Replay of the recorded Apollo contact crossing
 
 The integrated episode runner was exercised offline on the five published KSP tick observations listed below. The recorder and dataset reader marked first contact at UT 411.62 s and used the last airborne sample at UT 411.60 s (speed 19.730 m/s). At the crossing, KSP still reported sub-orbital flight and no grounded legs. The recording retained the crash reward, terminal flag and the change in contact. This regression replays the measured crossing through a fake transport. It verifies the event and recording paths. The five live scripted landings were recorded by the adapter group on its own branch. [Runner regression](../tests/test_run_ksp_episode.py)
