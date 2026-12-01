@@ -27,7 +27,22 @@ from .contracts import (
     require_number,
 )
 from .env import KSPEnv
-from .initial_states import InitialState, sample_bank, sample_initial_state
+from .initial_states import (
+    InitialState,
+    InitialStateCheck,
+    InitialStateEnvelope,
+    sample_bank,
+    sample_initial_state,
+)
+
+def __getattr__(name):
+    # Keep the base adapter importable in the minimal diagnostic environment.
+    if name == "KSPGymEnv":
+        from .gym_env import KSPGymEnv
+
+        return KSPGymEnv
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "OBSERVATION_VECTOR_FIELDS",
@@ -39,7 +54,10 @@ __all__ = [
     "KSPConnectionError",
     "KSPEnv",
     "KSPEnvError",
+    "KSPGymEnv",
     "InitialState",
+    "InitialStateCheck",
+    "InitialStateEnvelope",
     "Observation",
     "ResetError",
     "ResetInfo",

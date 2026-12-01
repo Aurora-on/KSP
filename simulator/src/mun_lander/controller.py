@@ -18,7 +18,7 @@ class ScriptedController:
     """
 
     def __init__(self, config: SimConfig | None = None):
-        self.config = config or SimConfig()
+        self.config = config or SimConfig.load_default()
 
     def reset(self) -> None:
         """Stateless, retained for compatibility with stateful policies."""

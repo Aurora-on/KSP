@@ -13,7 +13,7 @@ import math
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Mapping
@@ -52,7 +52,7 @@ from .frames import (
     transform_target_vector,
 )
 from .geometry import Vector3, quaternion_conjugate, rotate_vector
-from .initial_states import InitialState
+from .initial_states import InitialState, InitialStateEnvelope
 from .reward import RewardWeights, compute_ksp_reward
 
 if TYPE_CHECKING:  # pragma: no cover - imported lazily at runtime
@@ -121,7 +121,8 @@ class KSPEnv:
         self._session_ut: float | None = None
         self._session_vessel: Any | None = None
         self._episode: _EpisodeState | None = None
-        self._pending_start_vessel: Any | None = None
+        self._pending_start: tuple[Any, InitialState | None] | None = None
+        self.last_initial_state_check: dict[str, Any] | None = None
         self.last_reset_save_name: str | None = None
 
     @classmethod
@@ -212,7 +213,7 @@ class KSPEnv:
             self._session_ut = None
             self._session_vessel = None
             self._episode = None
-            self._pending_start_vessel = None
+            self._pending_start = None
 
     def __enter__(self) -> "KSPEnv":
         return self.connect()
@@ -828,14 +829,19 @@ class KSPEnv:
         """Hold the action for the powered-descent interval, or one test tick."""
         return self._step(action, grouped=self.config.raw.get("task") == "powered_descent")
 
-    def observe_episode_start(self) -> tuple[Observation, float, bool]:
-        """Bind a fresh reset to the held first policy boundary and return its observation, UT and contact."""
+    def observe_episode_start(self, *, require_initial_envelope: bool = False) -> tuple[Observation, float, bool]:
+        """Return the first controlled observation, UT and contact after checking the held state.
+
+        Runtime requests must remain inside the declared envelope at this decision.
+        Named saves record the check for diagnostics; task runs can require it too.
+        """
         if not self._session_active or not self._tick_held:
             raise TickError("hold a control session before observing the episode start")
         episode = self._episode
-        if self._pending_start_vessel is None or episode is None:
+        if self._pending_start is None or episode is None:
             raise ResetError("observe_episode_start requires a fresh reset before any step")
-        reset_vessel, self._pending_start_vessel = self._pending_start_vessel, None
+        reset_vessel, requested = self._pending_start
+        self._pending_start = None
         if reset_vessel != self._session_vessel:
             raise ResetError("active vessel changed between reset and the first decision")
 
@@ -859,6 +865,9 @@ class KSPEnv:
             if episode.done or episode.contact != previous_contact:
                 reason = episode.damage_reason or (episode.status if episode.done else "contact changed")
                 raise ResetError(f"physical event before the first decision: {reason}")
+        self.last_initial_state_check = self._check_initial_envelope(
+            observation, requested, required=require_initial_envelope
+        )
         self._episode = self._initialize_episode(ut, sample, observation)
         return observation, ut, self._episode.contact
 
@@ -1205,7 +1214,7 @@ class KSPEnv:
                 if frequency <= 0 or not math.isfinite(1.0 / frequency):
                     raise ConfigurationError("[scenario].control_hz must define a positive finite interval")
                 interval = 1.0 / frequency
-            self._pending_start_vessel = None
+            self._pending_start = None
             result = self._advance(conn, action, interval)
             result = self._evaluate_result(result)
             if self._session_active:
@@ -1635,6 +1644,20 @@ class KSPEnv:
     def _apply_initial_state(self, initial_state: InitialState) -> Observation:
         return self.apply_initial_state(initial_state)
 
+    def _check_initial_envelope(self, observation: Observation, requested: InitialState | None,
+                                *, required: bool = False) -> dict[str, Any] | None:
+        envelope = InitialStateEnvelope.from_scenario(self._scenario_config())
+        if envelope is None:
+            if required:
+                raise ConfigurationError("task episodes require a declared initial-state envelope")
+            return None
+        check = envelope.check(observation, requested)
+        if not check.within_envelope and (requested is not None or required):
+            failed = [field for field, passed in check.checks.items() if not passed]
+            raise ResetError(f"observed state outside the initial-state envelope: {', '.join(failed)}; "
+                             f"residuals={check.residuals}")
+        return check.as_dict()
+
     def reset(
         self,
         *,
@@ -1660,7 +1683,8 @@ class KSPEnv:
         self._require_observation_config()
         self._require_episode_config()
         self._episode = None
-        self._pending_start_vessel = None
+        self._pending_start = None
+        self.last_initial_state_check = None
 
         configured = self._scenario_config().get("save_name")
         name = save_name if save_name is not None else configured
@@ -1671,6 +1695,8 @@ class KSPEnv:
         started, scene, vessel, loads = self._load_named_save(
             name, timeout_s=timeout_s
         )
+        check = None
+        requested = None
         try:
             self._neutralize_controls(vessel)
             self._controlled_vessel = None
@@ -1678,6 +1704,8 @@ class KSPEnv:
                 observation = self.observe()
             else:
                 observation = self._apply_initial_state(initial_state)
+                requested = asdict(initial_state)
+                check = self._check_initial_envelope(observation, initial_state)
             ut_s = float(conn.space_center.ut)
             sample = self._contact_sample(observation, ut_s)
             self._episode = self._initialize_episode(
@@ -1689,7 +1717,8 @@ class KSPEnv:
             raise ResetError(str(exc)) from exc
 
         self.last_reset_save_name = name
-        self._pending_start_vessel = vessel
+        self._pending_start = vessel, initial_state
+        self.last_initial_state_check = check
         return observation, ResetInfo(
             save_name=name,
             ut_s=ut_s,
@@ -1698,6 +1727,8 @@ class KSPEnv:
             vessel_name=vessel.name,
             elapsed_s=time.monotonic() - started,
             mode="runtime_initial_state" if initial_state is not None else "named_save",
+            requested_initial_state=requested,
+            initial_state_check=check,
         )
 
     # ------------------------------------------------------------------

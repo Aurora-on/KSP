@@ -17,13 +17,13 @@ def add_policy_commands(commands):
     prepare.add_argument("--validation", type=Path, required=True, help="frozen validation manifest")
     prepare.add_argument("--seed", type=int, default=230)
     prepare.add_argument("--episodes", type=int, default=200)
-    prepare.add_argument("--sim-config", type=SimConfig.from_json, default=SimConfig())
+    prepare.add_argument("--sim-config", type=SimConfig.from_json)
     prepare.set_defaults(handler=prepare_vertical)
 
     manifests = commands.add_parser("prepare-nominal", help="freeze or verify the two official 6DOF manifests")
     manifests.add_argument("--validation", type=Path, required=True)
     manifests.add_argument("--test", type=Path, required=True)
-    manifests.add_argument("--sim-config", type=SimConfig.from_json, default=SimConfig())
+    manifests.add_argument("--sim-config", type=SimConfig.from_json)
     manifests.set_defaults(handler=prepare_nominal)
 
     report = commands.add_parser("report", help="select on validation and evaluate clone, online and scripted policies")
@@ -46,6 +46,7 @@ def add_policy_commands(commands):
     train.add_argument("--device", choices=("auto", "cpu", "mps", "cuda"), default="cpu")
     train.add_argument("--seed", type=int, default=31)
     train.add_argument("--set", action="append", default=[], metavar="key=value", help="override a training config value with JSON")
+    train.add_argument("--sim-config", type=SimConfig.from_json, help="verify the training vehicle against the checkpoint")
     train.set_defaults(handler=train_policy_command)
 
     evaluate = commands.add_parser("evaluate-policy", aliases=["validate"], help="evaluate a simulator policy on its frozen validation starts")
@@ -100,7 +101,7 @@ def train_policy_command(args):
             raise ValueError(f"expected a known configuration key=value, got {assignment!r}")
         config[key] = json.loads(raw)
     return train_policy(config, args.data, args.world_model, args.validation, args.out, args.seed,
-                        computation_device(args.device), resume=args.resume)
+                        computation_device(args.device), resume=args.resume, expected_config=args.sim_config)
 
 
 def evaluate_policy(args):

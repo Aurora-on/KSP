@@ -59,7 +59,14 @@ def dataset_config(record, config=None):
         if config is not None and config != recorded:
             raise ValueError("requested simulator config differs from collection source_config")
         return recorded
-    return SimConfig() if config is None else config
+    # Pilot archives predate source_config. The reset manifest can detect a
+    # conflicting choice, but cannot identify a vehicle from capacity alone.
+    config = SimConfig() if config is None else config
+    manifest = record.get("manifest")
+    if manifest is not None and (manifest["fuel_capacity"] != config.vehicle.fuel_capacity
+                                 or manifest["initial_config"] != config.to_dict()["initial"]):
+        raise ValueError("legacy collection manifest differs from simulator config; provide its source configuration")
+    return config
 
 
 def validate_deterministic_spec(saved: dict, expected_config: SimConfig | None = None) -> None:

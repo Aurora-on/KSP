@@ -9,6 +9,7 @@ import numpy as np
 from mun_lander import SimConfig
 from mun_lander.evaluation import SPLIT_IDS, evaluate, generate_initial_states, validate_manifest
 
+from .sim_config import get_sim_config
 from .policy_rollouts import collect_from_manifest, compare_returns, policy_trajectories, write_manifest_once
 
 
@@ -26,7 +27,8 @@ def validation_rank(row, order=SELECTION_ORDER):
     return rank
 
 
-def _check_manifest(manifest, split, *, config: SimConfig = SimConfig()):
+def _check_manifest(manifest, split, *, config: SimConfig | None = None):
+    config = get_sim_config(config)
     validate_manifest(manifest)
     if split not in ("validation", "test") or manifest["split"] != split or "diagnostic" in manifest:
         raise ValueError("expected a nominal validation or test manifest with the requested split")
@@ -40,7 +42,7 @@ def _check_manifest(manifest, split, *, config: SimConfig = SimConfig()):
             raise ValueError("unexpected reset seed or start ID in nominal manifest")
 
 
-def load_manifest(path, split, *, config: SimConfig = SimConfig()):
+def load_manifest(path, split, *, config: SimConfig | None = None):
     manifest = json.loads(Path(path).read_text())
     _check_manifest(manifest, split, config=config)
     return manifest
@@ -58,7 +60,7 @@ def manifest_prefix(manifest, count):
     return prefix
 
 
-def cheap_validation_manifest(manifest, *, config: SimConfig = SimConfig()):
+def cheap_validation_manifest(manifest, *, config: SimConfig | None = None):
     """Use validation-2026-000000 through 000019 from the full audited validation bank."""
     _check_manifest(manifest, "validation", config=config)
     if manifest["seed"] != 2026 or len(manifest["starts"]) != 100:
@@ -66,10 +68,11 @@ def cheap_validation_manifest(manifest, *, config: SimConfig = SimConfig()):
     return manifest_prefix(manifest, 20)
 
 
-def prepare_manifest(path, split, *, seed=2026, episodes=100, config: SimConfig = SimConfig()):
+def prepare_manifest(path, split, *, seed=2026, episodes=100, config: SimConfig | None = None):
     """Publish once. The saved manifest's checksum travels with it across platforms."""
     if split not in ("test", "validation"):
         raise ValueError("an evaluation manifest needs the validation or test split")
+    config = get_sim_config(config)
     write_manifest_once(path, lambda: generate_initial_states(config, episodes, seed, split))
     manifest = load_manifest(path, split, config=config)
     if manifest["seed"] != seed or len(manifest["starts"]) != episodes:
@@ -77,7 +80,8 @@ def prepare_manifest(path, split, *, seed=2026, episodes=100, config: SimConfig 
     return manifest
 
 
-def collect_policy(policy, *, seed, episodes, noise_std=.1, config: SimConfig = SimConfig()):
+def collect_policy(policy, *, seed, episodes, noise_std=.1, config: SimConfig | None = None):
+    config = get_sim_config(config)
     manifest = generate_initial_states(config, episodes, seed, "train")
     return collect_from_manifest(policy, manifest, noise_std=noise_std, config=config)
 
@@ -96,7 +100,8 @@ def _touchdown_summary(episodes):
     return result
 
 
-def evaluate_nominal(policy, manifest, *, config: SimConfig = SimConfig()):
+def evaluate_nominal(policy, manifest, *, config: SimConfig | None = None):
+    config = get_sim_config(config)
     _check_manifest(manifest, manifest["split"], config=config)
     result = evaluate(config, manifest, policy)
     episodes = result["episodes"]
@@ -186,14 +191,14 @@ def _visited_summary(model, trajectories, manifest):
                                  for row in rows]}
 
 
-def policy_risk(model, policy, manifest, *, config: SimConfig = SimConfig()):
+def policy_risk(model, policy, manifest, *, config: SimConfig | None = None):
     """Counterpart for a single checkpoint before or after a validation decline."""
     _check_manifest(manifest, "validation", config=config)
     summary = _visited_summary(model, policy_trajectories(policy, manifest, config=config), manifest)
     return dict(summary, manifest_sha256=manifest["sha256"])
 
 
-def visited_pairs(model, actor, policy, manifest, *, horizon=32, config: SimConfig = SimConfig()):
+def visited_pairs(model, actor, policy, manifest, *, horizon=32, config: SimConfig | None = None):
     """Use the same real episodes for physical errors and independently controlled return pairs."""
     _check_manifest(manifest, "validation", config=config)
     trajectories = list(policy_trajectories(policy, manifest, config=config))
@@ -205,7 +210,7 @@ def visited_pairs(model, actor, policy, manifest, *, horizon=32, config: SimConf
     }
 
 
-def risk_report(model, actor, policy, manifest, prefill, prefill_rows, *, horizon=32, config: SimConfig = SimConfig()):
+def risk_report(model, actor, policy, manifest, prefill, prefill_rows, *, horizon=32, config: SimConfig | None = None):
     """Measure the validation-selected policy and separately score its model on permanent prefill."""
     result = visited_pairs(model, actor, policy, manifest, horizon=horizon, config=config)
     result["permanent_prefill"] = {"episodes": len(prefill.episodes), "transitions": sum(map(len, prefill.episodes)),

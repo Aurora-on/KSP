@@ -1,6 +1,6 @@
 # 模拟器、KSP 与模型组的接口契约
 
-公共导入为 `from mun_lander import LanderEnv, SimConfig`。使用 `LanderEnv(config)` 创建环境，配置可通过 `SimConfig.from_json(path)` 加载。所有原始观测使用 SI 单位；训练前的缩放必须在源模拟器和 KSP 两端一致。
+公共导入为 `from mun_lander import LanderEnv, SimConfig`。`LanderEnv()`、`ScriptedController()` 和 `mun-lander` CLI 默认读取 [`configs/apollo.json`](../configs/apollo.json)（`SimConfig.load_default()`）；也可用 `SimConfig.from_json(path)` 显式加载配置。`SimConfig()` 的旧 pilot 默认保留用于历史测试。所有原始观测使用 SI 单位；训练前的缩放必须在源模拟器和 KSP 两端一致。
 
 这里描述的是 `simulator/` 已实现的原生接口。仓库 [共享任务契约](../../docs/task-spec.md) 的 KSP 坐标、动作轴与缩放仍有 TBD，因此两端尚未完成校准。已确定的对齐项及差异见 [仓库接入说明](REPOSITORY_INTEGRATION.md)。
 

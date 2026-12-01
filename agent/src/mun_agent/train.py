@@ -40,12 +40,12 @@ def _serialize_episode(episode):
     return {key: torch.tensor(value) for key, value in vars(episode).items() if value is not None}
 
 
-def _official_validation(manifest):
+def _official_validation(manifest, config=None):
     if manifest["seed"] != 2026 or len(manifest["starts"]) != 100:
         return False
     # Independently certify the fixed nominal projection. The simulator always
     # evaluates the caller's validated file, including small diagnostic files.
-    expected = vertical_manifest(split="validation", seed=2026, episodes=100)
+    expected = vertical_manifest(split="validation", seed=2026, episodes=100, config=config)
     return manifest["sha256"] == expected["sha256"]
 
 
@@ -254,7 +254,7 @@ def _publish_files(out, progress, improved, snapshot):
 
 
 def train_policy(config, prefill_path, world_model_path, validation_path, out, seed=31, device="cpu",
-                 *, resume=False):
+                 *, resume=False, expected_config=None):
     """Protect the run's checkpoints/logs against simultaneous writers."""
 
     _check_config(config)
@@ -280,11 +280,11 @@ def train_policy(config, prefill_path, world_model_path, validation_path, out, s
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise RuntimeError(f"training is already running in {out}") from error
-        return _train(config, prefill_path, world_model_path, validation_path, out, seed, device, resume)
+        return _train(config, prefill_path, world_model_path, validation_path, out, seed, device, resume, expected_config)
 
 
 
-def _train(config, prefill_path, world_model_path, validation_path, out, seed, device, resume):
+def _train(config, prefill_path, world_model_path, validation_path, out, seed, device, resume, expected_config):
     """Train with a persistent prefill and an episode FIFO; commit each completed iteration."""
     began = time.monotonic()
     c = config
@@ -295,7 +295,7 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
     rng = np.random.default_rng(seed)
     out = Path(out)
     prefill, meta = load_dataset(prefill_path)
-    model, initial = load_deterministic(world_model_path, device)
+    model, initial = load_deterministic(world_model_path, device, expected_config=expected_config)
     spec = model.spec
     env_config = dataset_config(meta, config_from_spec(spec))
     is_nominal = c["task"] == "nominal"
@@ -371,9 +371,6 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
                                                world_model_path=str(world_model_path)))
     if is_nominal:
         print(f"Nominal simulator training, seed {seed}, hardware {_hardware(device)}", file=sys.stderr, flush=True)
-    # The legacy pilot callbacks also accept the original two positional evaluation arguments.
-    from mun_lander import SimConfig
-    env_kwargs = {} if env_config == SimConfig() else {"config": env_config}
     collect_batch = nominal.collect_policy if is_nominal else collect_policy
     evaluate_policy = nominal.evaluate_nominal if is_nominal else evaluate_vertical
     prior_time = progress["elapsed_s"]
@@ -412,7 +409,7 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
         _publish_files(out, progress, improved, state)
 
     def validate(iteration, phase="online"):
-        result = evaluate_policy(timed_policy, manifest, **env_kwargs)
+        result = evaluate_policy(timed_policy, manifest, config=env_config)
         if is_nominal:
             progress["latest_nominal_validation"] = result
         row = {k:v for k,v in result.items() if k not in ("config", "controller_config", "episodes")}
@@ -454,7 +451,7 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
             collect_seed = seed * 1_000_000 + iteration
             collecting_since = time.monotonic()
             batch, record = collect_batch(collection_policy, seed=collect_seed, episodes=c["collect_episodes"],
-                                          noise_std=c["noise_std"], **env_kwargs)
+                                          noise_std=c["noise_std"], config=env_config)
             env_hz = record["env_steps"] / (time.monotonic() - collecting_since)
             fifo.extend(batch.episodes)
             outcomes.extend(record["episode_provenance"])
@@ -526,7 +523,7 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
             and progress["best_rate"] >= progress["bc_only_rate"]
             and progress["best_mean_return"] > progress["bc_validation"]["mean_return"])
     else:
-        official = _official_validation(manifest)
+        official = _official_validation(manifest, env_config)
         summary["official_validation"] = official
         summary["passed"] = official and summary["threshold_on_supplied_manifest"]
     summary["time_budget_s"] = c["max_seconds"]

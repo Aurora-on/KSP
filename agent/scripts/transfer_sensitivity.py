@@ -21,11 +21,16 @@ from mun_lander.evaluation import rollout
 
 
 A_PILOT = 9000 / 1800
-A_KSP = 240000 / 11460
-A_LIM = 60000 / 11460
+# Apollo-like final craft, measured from the local base asset.  The limited
+# bracket keeps the existing 25% thrust comparison; it is not a task threshold.
+KSP_WET_MASS_KG = 4858.5
+KSP_MAX_THRUST_N = 60000.0
+KSP_LIMITED_THRUST_FRACTION = 0.25
+A_KSP = KSP_MAX_THRUST_N / KSP_WET_MASS_KG
+A_LIM = KSP_LIMITED_THRUST_FRACTION * KSP_MAX_THRUST_N / KSP_WET_MASS_KG
 ALPHA_EST = 0.07
 SOURCE_FUEL_KG = 600.0
-TARGET_FUEL_KG = 5000.0
+TARGET_FUEL_KG = 1700.0
 
 
 @dataclass(frozen=True)
@@ -265,7 +270,7 @@ def main():
     if args.workers < 1:
         parser.error("--workers must be positive")
     manifest_path = args.bundle / "s3-validation.json"
-    manifest = load_manifest(manifest_path, "validation")
+    manifest = load_manifest(manifest_path, "validation", config=SimConfig())
     paths = (args.bundle / "policy.pt", args.bc)
     identity = {"online": file_hash(paths[0]), "bc_only": file_hash(paths[1]),
                 "validation_content": manifest["sha256"]}

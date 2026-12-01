@@ -23,6 +23,7 @@ class TaskConfigTests(unittest.TestCase):
 
     def test_qualitative_task_decisions_are_recorded(self):
         self.assertEqual(self.config["target_body"], "Mun")
+        self.assertEqual(self.config["scenario"]["craft"], "apollo_like")
         self.assertEqual(self.config["scenario"]["randomize_initial"],
                          ["position", "velocity", "attitude", "angular_velocity"])
         self.assertIn("attitude_quaternion", self.config["observation"]["fields"])

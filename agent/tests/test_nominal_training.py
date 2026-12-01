@@ -36,8 +36,8 @@ def test_nominal_fixed_budget_selection_and_safety_drop_artifacts(tmp_path, monk
     evaluate = nominal.evaluate_nominal
     ranks = iter([(0., 0., 0.), (1., 1., 10.), (1., 1., 20.), (1., 1., 20.),
                   (.5, .5, 200.), (1., .75, 200.)])
-    def ranked(policy, manifest):
-        result = evaluate(policy, manifest)
+    def ranked(policy, manifest, *, config):
+        result = evaluate(policy, manifest, config=config)
         result["safe_landing_rate"], result["safe_in_target_rate"], result["mean_return"] = next(ranks)
         return result
     monkeypatch.setattr(nominal, "evaluate_nominal", ranked)

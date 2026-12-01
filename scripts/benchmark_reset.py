@@ -171,7 +171,11 @@ def _summary(rows: list[dict], key: str) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/ksp_mun_test.toml")
-    parser.add_argument("--base-save", default="Mun landing-candidate-140p5-100m-legs")
+    parser.add_argument(
+        "--base-save",
+        default="Mun landing-apollo-candidate-140p5-100m-legs",
+        help="base save; defaults to the selected Apollo-like craft",
+    )
     parser.add_argument(
         "--bank-save", default="Mun landing-bank-140p5-v4-33-00"
     )

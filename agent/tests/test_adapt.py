@@ -236,7 +236,7 @@ def test_a2_cli_forwards_failed_a1_to_runner(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(online, "run_online", lambda inputs, config, out, **kw: calls.append((inputs, config, kw)))
     monkeypatch.setattr(dataset, "load_dataset", lambda path: (None, {}))
-    monkeypatch.setattr(online.nominal, "load_manifest", lambda path, split: {})
+    monkeypatch.setattr(online.nominal, "load_manifest", lambda path, split, *, config: {})
     script = AGENT / "scripts/adapt.py"
     monkeypatch.setattr(sys, "argv", [str(script), "a2", "--domain", "P1", "--seed", "31", "--a1", str(report)])
     runpy.run_path(str(script), run_name="__main__")

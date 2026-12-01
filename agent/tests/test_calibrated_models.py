@@ -161,3 +161,27 @@ def test_unlocked_inputs_use_unpinned_files_and_still_validate_manifests(tmp_pat
     verify_inputs(checkpoint, {"replay_sha256": PREFILL_SHA},
                   {"split": "validation", "sha256": MANIFEST_SHA["validation"]},
                   {"split": "test", "sha256": MANIFEST_SHA["test"]})
+
+
+def test_default_apollo_collection_and_explicit_pilot_survive_a_default_change(tmp_path):
+    from mun_agent.backends import MockKSPBackend
+    from mun_agent.interface import dataset_config
+    from mun_agent.sim_config import set_sim_config
+
+    set_sim_config(None)  # Exercise the shipped default in addition to the archived pilot fixtures.
+    apollo, pilot = SimConfig.load_default(), SimConfig()
+    assert apollo.vehicle.fuel_capacity == 1700. and pilot.vehicle.fuel_capacity == 600.
+    _, meta = collect(seed=31, episodes=1, noise_levels=(0.,), random_fraction=0.)
+    assert dataset_config(meta) == apollo
+    for backend_type in (SimulatorBackend, MockKSPBackend):
+        backend = backend_type()
+        try:
+            assert backend.config == apollo
+        finally:
+            backend.close()
+    historical = prepare_manifest(tmp_path / "s3.json", "validation", config=pilot, episodes=1)
+    legacy = {"manifest": historical}
+    assert dataset_config(legacy) == pilot
+    with pytest.raises(ValueError, match="manifest differs"):
+        dataset_config(legacy, apollo)
+    assert prepare_manifest(tmp_path / "apollo.json", "validation", episodes=1)["fuel_capacity"] == 1700.

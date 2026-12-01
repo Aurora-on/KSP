@@ -161,13 +161,14 @@ velocity from the ranges in `configs/mun_landing.toml`; it does not touch KSP.
 base snapshot at runtime and does **not** persist random snapshots. It applies
 the complete state with kRPC `Debug`, records requested versus observed state,
 and uses limited retry correction for position, velocity and attitude/angular
-fallback. `--persist-snapshots` retains the old behavior of saving each state
-as a named KSP snapshot for a fixed-test bank.
+fallback. Correction is best-effort and does not guarantee exact reproduction.
+`--persist-snapshots` retains the old behavior of saving each state as a named
+KSP snapshot for a fixed-test bank.
 
 The two local base assets are identified in `configs/ksp_assets.toml`:
 
-- original two-stage lander: `Mun landing-candidate-140p5-100m-legs`
-- Apollo-like lander: `Mun landing-apollo-candidate-140p5-100m-legs`
+- Apollo-like lander (final task craft): `Mun landing-apollo-candidate-140p5-100m-legs`
+- original two-stage lander (calibration history): `Mun landing-candidate-140p5-100m-legs`
 
 Actual `.sfs` and `.craft` files are not committed. Keep them locally or in an
 external backup; the manifest records names and hashes.
@@ -178,6 +179,39 @@ The runtime path loads the base first and sets angular velocity after the load;
 the observed value is recorded and is still being validated against the S3
 distribution. Do not claim persisted snapshots match that distribution.
 
+### Reset fidelity
+
+KSP reset is best-effort, not an exact state injection. Applying `Debug`
+position and velocity can advance universal time and physics; in the
+2026-11-30 runtime-reset measurement, a requested `100 m` state was observed at
+about `51.47 m`. `SpaceCenter.load` also zeroes angular velocity, and the
+runtime path sets it after loading. Named snapshot loads are more repeatable
+than a raw `Debug` apply, but they are not bit-exact either.
+
+The observed state is always the episode start. Acceptance checks the expected
+Flight scene and whether the observed state lies inside the declared
+initial-state envelope; it does not require `observed == requested`. Record the
+residuals and reset time. A state that remains outside the envelope after the
+allowed best-effort attempts is a reset failure, not a task outcome. Use the
+persisted fixed bank when a comparison needs stable starts, and record the
+observed start actually used. Final craft-identity checking remains pending a
+frozen craft name.
+
+`KSPEnv.reset(initial_state=...)` returns the check in
+`ResetInfo.initial_state_check` (per-field checks, observed tilt, angular speed
+and requested-versus-observed residuals) and records the request in
+`ResetInfo.requested_initial_state`. It raises `ResetError` if the observed
+state is outside the envelope. The core reset performs one `Debug` application
+and one check; callers that retry must cap their own retry budget.
+At the first held decision the bridge checks the observed state again and
+records its residuals in `info["initial_state_check"]`. For named saves with a
+declared envelope the bridge records the result even for diagnostic starts.
+Set `require_initial_envelope=True` on either wrapper to reject out-of-range
+named starts before the first command. `ut_s` is the initial readback time;
+`reset_ut_s` is the held time aligned with the first recorded observation.
+Adapter-test profiles with fixed ranges do not define an envelope, so the check
+is skipped there.
+
 ```sh
 # Runtime generation: no random snapshot persistence
 .venv/bin/python scripts/generate_initial_state_bank.py \
@@ -187,7 +221,7 @@ distribution. Do not claim persisted snapshots match that distribution.
 
 # Fixed-test bank: persist named snapshots
 .venv/bin/python scripts/generate_initial_state_bank.py \
-  --base-save "Mun landing-candidate-140p5-100m-legs" \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
   --save-dir "/path/to/saves/Munar landing" \
   --persist-snapshots --count 5 --seed 33 \
   --output reports/initial-state-bank.json
@@ -195,7 +229,8 @@ distribution. Do not claim persisted snapshots match that distribution.
 
 Generated snapshots and JSON manifests stay outside Git. Use
 `--prefix` to choose a separate fixed bank and `--altitude-offset-m` /
-`--vertical-velocity-offset-m-s` to tune the Debug compensation.
+`--vertical-velocity-offset-m-s` to tune the Debug compensation. These offsets
+are calibration aids, not a guarantee that a requested state is reproduced.
 
 ## Reset mechanism benchmark
 
@@ -206,19 +241,19 @@ apply. It restores the base snapshot and pauses at the end.
 
 ```sh
 .venv/bin/python scripts/benchmark_reset.py \
-  --base-save "Mun landing-candidate-140p5-100m-legs" \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
   --bank-save "Mun landing-bank-140p5-v4-33-00" \
   --count 5 --output reports/reset-benchmark.json
 ```
 
 This is a measurement harness, not a task reset implementation. The observed
 state is always the source of truth; do not treat a requested `Debug` state as
-the episode start.
+the episode start. Exact reproduction is not a supported acceptance criterion.
 
 ## Public API
 
 ```python
-from ksp_env import InitialState, KSPEnv, Action
+from ksp_env import InitialState, KSPEnv, Action, KSPGymEnv
 
 env = KSPEnv.from_config()          # does not connect
 env.connect()
@@ -231,9 +266,23 @@ try:
     # observation, info = env.reset(
     #     save_name="base-save", initial_state=initial_state
     # )
+
+    gym_env = KSPGymEnv(env)            # thin Gymnasium view
+    observation, info = gym_env.reset(
+        options={"save_name": "base-save", "initial_state": state}
+    )
+    observation, reward, terminated, truncated, info = gym_env.step(
+        [0.2, 0.0, 0.0, 0.0]            # [throttle, rcs_x, rcs_y, rcs_z]
+    )
 finally:
     env.close()
 ```
+
+`KSPGymEnv` uses the same held decision frames, raw observations, action mapping
+and terminal outcomes as `KSPVectorEnv`. Enabling the adapter's task reward
+returns the measured per-step reward and its components. With the reward
+disabled, Gym returns `0.0` with `info["reward_defined"]=False`. A supplied
+`reward_fn(StepResult)` overrides the reward for that Gym instance.
 
 `Observation.as_vector()` is the shared 14-wide boundary: position, velocity,
 body-to-target quaternion in `wxyz` order, body angular velocity in rad/s and
@@ -246,9 +295,12 @@ the sampled position, velocity, attitude and angular velocity through kRPC
 `Debug`. `ResetInfo.mode` reports `"named_save"` or
 `"runtime_initial_state"`. The observed state is the episode start; Debug calls
 can advance game time, so the requested state is not automatically the observed
-state. Bounded correction and task-grade reset acceptance remain open; the
-initial-state bank script and reset benchmark still record the correction
-experiments.
+state. Runtime resets also return `requested_initial_state` and
+`initial_state_check`; the latter records the per-field envelope checks and
+residuals. Correction is best-effort and does not require exact reproduction;
+task-grade acceptance checks the observed state against the declared
+initial-state envelope and remains open. The initial-state bank script and
+reset benchmark still record the correction experiments.
 
 `read_diagnostic_state()` is a live connection check. It reads body-frame
 position/velocity, attitude, angular velocity, mass/inertia, resources and

@@ -5,6 +5,15 @@ import pytest
 from mun_lander import SimConfig
 
 
+def test_default_config_loads_apollo_calibration():
+    config = SimConfig.load_default()
+    assert config.vehicle.dry_mass == pytest.approx(3158.500244140625)
+    assert config.vehicle.fuel_capacity == 1700.0
+    assert config.vehicle.max_thrust == 60000.0
+    assert config.vehicle.main_isp == 345.0
+    assert config.vehicle.rcs_isp == 240.0
+
+
 def test_config_json_roundtrip(tmp_path):
     config = SimConfig()
     path = tmp_path / "nominal.json"

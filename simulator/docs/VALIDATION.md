@@ -1,6 +1,14 @@
 # 模拟器验收与仓库集成
 
+> **2026-12-01 配置更新：** 新的默认运行入口读取
+> [`configs/apollo.json`](../configs/apollo.json)，即 Apollo-like 的实测质量、
+> 惯量、推力、Isp、燃料和 RCS 力矩。下面的验收摘要和数值仍由旧的
+> `SimConfig()` pilot 配置生成，保留为源域历史证据；Apollo 配置需要重新
+> 跑验收后才能替换这些数值。
+
 2026 年 11 月 19 日，按 `requirements-tested.txt` 固定的依赖版本重跑全部验收，并改用可重建的 schema 2 摘要（`examples/build_validation_summary.py`）。仓库任务契约已有的 **5 s 稳定窗口**保持不变。该结果使用脚本工程控制器和模拟器试验参数；KSP 实船标定、跨模拟器对齐、世界模型和策略训练仍未完成。原独立交付的 2 s 验收记录不作为此版本证据。
+
+12 月 1 日在整合后的源码上重跑了同一套 pilot 验收；本次输出见 [validation-summary.json](validation-summary.json)，11 月的数字保留在下表。源码哈希可在任一平台校验。浮点初态清单的按位哈希只在记录的 NumPy 版本、操作系统和 CPU 架构上一致时检查；固定飞行轨迹另有跨平台数值回归。
 
 ## 实测结果
 

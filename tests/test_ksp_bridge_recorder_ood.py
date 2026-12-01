@@ -7,12 +7,60 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from ksp_env import ConfigurationError, KSPEnv, TickError
+from ksp_env import ConfigurationError, InitialState, KSPEnv, ResetError, TickError
 from ksp_env.gym_bridge import KSPVectorEnv
 from ksp_env.ood import KSPPerturbation, OODSpec
 from ksp_env.recorder import KSPRecorder
 
 import test_ksp_env as fixtures
+
+
+class HeldResetTests(unittest.TestCase):
+    def setUp(self):
+        fixture = fixtures.StepSequencingTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.env, self.conn = fixture.make_env(nominal=True)
+        self.conn.space_center.load = lambda name: setattr(
+            self.conn.krpc, "game_state_loads", self.conn.krpc.game_state_loads + 1
+        )
+        self.vessel = self.conn.space_center.active_vessel
+        self.state = InitialState(clearance_m=100., position_m=(0., 0., 100.), velocity_m_s=(0., 0., -5.),
+                                  body_z_direction=(0., 0., 1.), roll_deg=0., angular_velocity_rad_s=(0., 0., 0.))
+
+    def test_runtime_envelope_and_residuals_follow_first_held_observation(self):
+        bridge = KSPVectorEnv(self.env)
+        self.addCleanup(bridge.close)
+        def advance_to_hold():
+            self.conn.space_center._ut += .02
+            self.vessel.surface_altitude = 99.
+        with patch.object(self.conn.krpc, "hold_tick", side_effect=advance_to_hold):
+            obs, info = bridge.reset(save_name="base", initial_state=self.state)
+        self.assertEqual(obs[2], 99.)
+        self.assertAlmostEqual(info["reset_ut_s"] - info["ut_s"], .02)
+        self.assertEqual(info["requested_initial_state"]["clearance_m"], 100.)
+        self.assertTrue(info["initial_state_check"]["within_envelope"])
+        self.assertEqual(info["initial_state_check"]["residuals"]["clearance_m"], -1.)
+        with patch.object(self.conn.krpc, "hold_tick", side_effect=lambda: setattr(self.vessel, "surface_altitude", 79.)):
+            with self.assertRaisesRegex(ResetError, "clearance"):
+                bridge.reset(save_name="base", initial_state=self.state)
+        self.assertFalse(self.env._session_active)
+        self.assertEqual(self.conn.krpc.completed_ticks, 0)
+
+    def test_named_save_reports_out_of_envelope_for_diagnostics(self):
+        diagnostic = KSPVectorEnv(self.env)
+        self.addCleanup(diagnostic.close)
+        _, info = diagnostic.reset(save_name="low-save")
+        self.assertIsNone(info["requested_initial_state"])
+        self.assertFalse(info["initial_state_check"]["within_envelope"])
+
+    def test_named_save_can_require_envelope_acceptance(self):
+        task = KSPVectorEnv(self.env, require_initial_envelope=True)
+        self.addCleanup(task.close)
+        with self.assertRaisesRegex(ResetError, "clearance"):
+            task.reset(save_name="low-save")
+        self.assertFalse(self.env._session_active)
+        self.assertEqual(self.conn.krpc.completed_ticks, 0)
 
 
 class RecorderIntegrationTests(unittest.TestCase):

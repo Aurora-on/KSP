@@ -3,7 +3,7 @@
 # (reviewed 2026-11-17). Numeric choices marked "TBD" are deliberately
 # unset; this is not a runnable or validated environment yet.
 # 2026-11-25 team decision: see docs/nominal-task-decisions.md.
-status = "nominal_task_numbers_frozen_target_and_frame_recorded_craft_pending"
+status = "nominal_task_numbers_frozen_target_and_frame_recorded_craft_apollo_like_selected"
 task = "powered_descent"
 target_body = "Mun"
 initial_state_ready = false
@@ -22,7 +22,7 @@ game_version = "1.12.5"
 # Nominal condition. Physical OOD variants are listed under [evaluation].
 site = "flat"
 gravity = "fixed_nominal"
-craft = "fixed_nominal"
+craft = "apollo_like"  # final craft selected 2026-12-01; parameters still TBD
 save_name = "TBD"  # named descent save; required by reset
 randomize_initial = ["position", "velocity", "attitude", "angular_velocity"]
 # Local vertical clearance at reset, uniformly distributed.
@@ -125,4 +125,7 @@ dynamics = "rigid_body_6dof"
 # package; a thin gym.Env wrapper is deferred until reward and spaces are fixed.
 step_api = "gymnasium_compatible_core"
 time_source = "simulation_ut"
+# KSP reset is best-effort; the observed state is authoritative. Exact
+# reproduction of the requested state is not required; acceptance is
+# envelope-based and remains unvalidated.
 reset_strategy = "named_snapshot_and_readback"

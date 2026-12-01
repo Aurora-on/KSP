@@ -9,6 +9,7 @@ import time
 
 import numpy as np
 import torch
+from mun_lander import SimConfig
 from mun_lander.evaluation import generate_initial_states
 
 from . import nominal
@@ -157,8 +158,8 @@ def run_a1(domain, config, *, checkpoint, prefill_path, data_dir, out, validatio
     torch.manual_seed(config["fit_seed"])
     checkpoint, out = Path(checkpoint), Path(out)
     source_replay, source_meta = load_dataset(prefill_path)
-    validation = nominal.load_manifest(validation_path, "validation")
-    test = nominal.load_manifest(test_path, "test")
+    validation = nominal.load_manifest(validation_path, "validation", config=SimConfig())
+    test = nominal.load_manifest(test_path, "test", config=SimConfig())
     verify_inputs(checkpoint, source_meta, validation, test)
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     policy, _, model = initialize_models(saved)
@@ -346,7 +347,7 @@ def run_online(inputs, config, out, *, domain="P1", seed=31, frozen=False, smoke
     wm_lr, source_fraction = c["wm_lr"], c["source_fraction"]
     domain_a1 = inputs.domain_a1 or inputs.a1
     validation = nominal.manifest_prefix(inputs.validation, 2) if smoke else inputs.validation
-    cheap = validation if smoke else nominal.cheap_validation_manifest(validation)
+    cheap = validation if smoke else nominal.cheap_validation_manifest(validation, config=env_config)
     # Precompute only reset identities, then check the actual returned IDs after each collection.
     namespace = {"P1": 500_000_000, "P2": 600_000_000}[domain]
     seeds = [namespace + seed * 100 + i for i in range(1, c["iterations"] + 1)]

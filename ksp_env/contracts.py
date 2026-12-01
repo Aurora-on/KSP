@@ -63,7 +63,7 @@ class VesselError(InfrastructureError):
 
 
 class ResetError(InfrastructureError):
-    """A named save could not be loaded and verified."""
+    """A reset could not load/verify the save or accept the observed state."""
 
     error_type = "reset_failure"
 
@@ -308,7 +308,10 @@ class ResetInfo:
 
     ``mode`` is ``"named_save"`` when the episode starts from the loaded save
     unchanged, and ``"runtime_initial_state"`` when the adapter applied a
-    sampled initial state after loading the base snapshot.
+    sampled initial state after loading the base snapshot.  Runtime resets also
+    record the requested state and the observed-state envelope check.  The
+    check uses the observed state as the episode start; exact reproduction of
+    the request is not required.
     """
 
     save_name: str
@@ -318,6 +321,8 @@ class ResetInfo:
     vessel_name: str
     elapsed_s: float | None = None
     mode: str = "named_save"
+    requested_initial_state: Mapping[str, Any] | None = None
+    initial_state_check: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)

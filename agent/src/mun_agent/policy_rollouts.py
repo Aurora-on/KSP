@@ -10,6 +10,7 @@ import numpy as np
 from mun_lander import LanderEnv, SimConfig
 from mun_lander.evaluation import rollout
 
+from .sim_config import get_sim_config
 from .collect import _collect_episode
 from .interface import ground_frames, to_internal_action, to_native_action
 from .replay import Replay
@@ -51,13 +52,14 @@ class AppliedPolicy:
         return self.action_transform(action) if self.action_transform else action
 
 
-def collect_from_manifest(policy, manifest, *, noise_std=.1, action_transform=None, config=SimConfig()):
+def collect_from_manifest(policy, manifest, *, noise_std=.1, action_transform=None, config: SimConfig | None = None):
     """Collect current-policy transitions using independent internal-coordinate action noise."""
     if not np.isfinite(noise_std) or noise_std < 0:
         raise ValueError("noise_std must be finite and nonnegative")
     seed, episodes = manifest["seed"], len(manifest["starts"])
     if manifest["split"] != "train":
         raise ValueError("online collection requires training starts")
+    config = get_sim_config(config)
     env = LanderEnv(config)
     collected, rows = [], []
     try:
@@ -79,7 +81,8 @@ def collect_from_manifest(policy, manifest, *, noise_std=.1, action_transform=No
     }
 
 
-def policy_trajectories(policy, manifest, *, config: SimConfig = SimConfig()):
+def policy_trajectories(policy, manifest, *, config: SimConfig | None = None):
+    config = get_sim_config(config)
     for entry in manifest["starts"]:
         yield rollout(config, entry["initial_state"], entry["seed"], policy, record=True)
 

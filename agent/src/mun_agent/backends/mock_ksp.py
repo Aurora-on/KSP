@@ -20,7 +20,7 @@ class MockKSPBackend(SimulatorBackend):
 
     def __init__(self, config: SimConfig | None = None, *, reset_drift_std=.03, action_delay_steps=1,
                  contact_z_jitter_m=.03, fail_on_attempts=None, seed=0):
-        super().__init__(config or SimConfig())
+        super().__init__(config)
         for v in (reset_drift_std, contact_z_jitter_m):
             if not np.isfinite(v) or v < 0:
                 raise ValueError("drift and jitter must be finite and nonnegative")

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import torch
+from mun_lander import SimConfig
 
 from mun_agent import nominal
 from mun_agent.adapt import CHECKPOINT_SHA, MANIFEST_SHA, PREFILL_SHA, OnlineInputs, SEEDS, _cohort, _evaluate, _g1, run_a1, run_online
@@ -39,7 +40,7 @@ def run_selected_test(out, test_path, main_summaries, fallback_summaries=None):
         cohort = main_summaries if main_passed else fallback_summaries
         if (out / "summary.json").resolve() not in {Path(p).resolve() for p in cohort}:
             raise ValueError("online test run must belong to the locked P1 cohort")
-    manifest = nominal.load_manifest(test_path, "test")
+    manifest = nominal.load_manifest(test_path, "test", config=SimConfig())
     if manifest["sha256"] != MANIFEST_SHA["test"] or manifest["sha256"] != result["test_sha256"]:
         raise ValueError("final test requires the frozen 100-entry nominal test manifest")
     checkpoint = out / "best.pt"
@@ -95,7 +96,7 @@ def run_c(out, main_summaries, fallback_summaries, resume=False):
     bc = CHECKPOINT.with_name("bc-only.pt")
     base = torch.load(CHECKPOINT, map_location="cpu", weights_only=True)
     config = read_json(AGENT / "configs/s3_nominal.json")
-    manifest = nominal.load_manifest(validation, "validation")
+    manifest = nominal.load_manifest(validation, "validation", config=SimConfig())
     _, meta = load_dataset(prefill)
     if (file_hash(CHECKPOINT) != CHECKPOINT_SHA or config != base["provenance"]["config"]
             or file_hash(bc) != IDENTITIES["bc_only"]
@@ -133,7 +134,7 @@ def run_c(out, main_summaries, fallback_summaries, resume=False):
 
 def run_g1(checkpoint, validation_path, destination):
     """Independently reproduce the frozen P1 start before any online training."""
-    manifest = nominal.load_manifest(validation_path, "validation")
+    manifest = nominal.load_manifest(validation_path, "validation", config=SimConfig())
     if file_hash(checkpoint) != CHECKPOINT_SHA or manifest["sha256"] != MANIFEST_SHA["validation"]:
         raise ValueError("G1 requires the registered policy and validation manifest")
     torch.set_num_threads(1)
@@ -204,8 +205,8 @@ def main():
         domain_a1 = read_json(args.domain_a1 or RUNS / "a1" / "P2" / "summary.json")
     prefill, source_meta = load_dataset(args.prefill)
     inputs = OnlineInputs(args.checkpoint, prefill, source_meta,
-                          nominal.load_manifest(args.validation, "validation"),
-                          nominal.load_manifest(args.test, "test"), a1, domain_a1)
+                          nominal.load_manifest(args.validation, "validation", config=SimConfig()),
+                          nominal.load_manifest(args.test, "test", config=SimConfig()), a1, domain_a1)
     group = ("frozen-" if frozen else "online-") + recipe
     out = args.out or RUNS / "a2" / args.domain / group / f"seed-{args.seed}"
     data_out = args.data_dir / f"adapt-a2-{args.domain}-{group}-seed-{args.seed}"

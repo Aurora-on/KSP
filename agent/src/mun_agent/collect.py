@@ -9,6 +9,7 @@ from mun_lander import LanderEnv, SimConfig
 from mun_lander.controller import ScriptedController
 from mun_lander.evaluation import generate_initial_states, validate_manifest
 
+from .sim_config import get_sim_config
 from .replay import Episode, Replay
 
 
@@ -110,8 +111,7 @@ def collect(*, seed: int, episodes: int, noise_levels: tuple[float, ...],
                                or not math.isfinite(std) or std < 0 for std in noise_levels):
         raise ValueError("noise_levels must contain finite nonnegative standard deviations")
 
-    if config is None:
-        config = SimConfig()
+    config = get_sim_config(config)
     if manifest is None:
         manifest = generate_initial_states(config, episodes, seed, split="train")
     validate_manifest(manifest)

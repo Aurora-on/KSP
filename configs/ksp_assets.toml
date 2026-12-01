@@ -12,6 +12,7 @@ target_body = "Mun"
 target_position = [0.0, 140.5, 0.0]
 target_frame = "candidate_equatorial_140p5"
 control_hz = 10.0
+selected_base = "apollo"  # final craft selected 2026-12-01
 
 [base.two_stage]
 vessel_name = "两级着陆器"

@@ -3,6 +3,7 @@ from mun_lander import SimConfig
 from mun_lander.env import LanderEnv
 from mun_lander.evaluation import in_target
 
+from ..sim_config import get_sim_config
 from .base import StartSpec
 
 
@@ -10,9 +11,9 @@ class SimulatorBackend:
     name = "simulator"
     source = "simulator"
 
-    def __init__(self, config: SimConfig = SimConfig()):
-        self.config = config
-        self.env = LanderEnv(config)
+    def __init__(self, config: SimConfig | None = None):
+        self.config = get_sim_config(config)
+        self.env = LanderEnv(self.config)
 
     def reset(self, start: StartSpec | None = None):
         initial = start.initial_state if start is not None else None

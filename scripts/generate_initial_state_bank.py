@@ -36,7 +36,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from ksp_env import InitialState, KSPConnectionError, KSPEnv, load_config
+from ksp_env import (
+    InitialState,
+    InitialStateEnvelope,
+    KSPConnectionError,
+    KSPEnv,
+    Observation,
+    load_config,
+)
 from ksp_env.initial_states import sample_bank
 
 
@@ -62,38 +69,31 @@ def _tilt_deg(quaternion) -> float:
     return math.degrees(math.acos(max(-1.0, min(1.0, 1.0 - 2.0 * (x * x + y * y)))))
 
 
-def _envelope_check(observed, clearance_m, scenario) -> dict:
-    position_range = scenario["initial_position_range"]
-    velocity_range = scenario["initial_velocity_range"]
-    x_range = [float(value) for value in position_range["x_m"]]
-    y_range = [float(value) for value in position_range["y_m"]]
-    vx_range = [float(value) for value in velocity_range["x_m_s"]]
-    vy_range = [float(value) for value in velocity_range["y_m_s"]]
-    vz_range = [float(value) for value in velocity_range["z_m_s"]]
-    position = observed["position_m"]
-    velocity = observed["velocity_m_s"]
-    angular = observed["angular_velocity_rad_s"]
-    angular_norm = math.sqrt(sum(value * value for value in angular))
-    attitude_tilt = _tilt_deg(observed["attitude_quaternion"])
-    checks = {
-        "clearance": 80.0 <= clearance_m <= 120.0,
-        "position_x": x_range[0] <= position[0] <= x_range[1],
-        "position_y": y_range[0] <= position[1] <= y_range[1],
-        "velocity_x": vx_range[0] <= velocity[0] <= vx_range[1],
-        "velocity_y": vy_range[0] <= velocity[1] <= vy_range[1],
-        "velocity_z": vz_range[0] <= velocity[2] <= vz_range[1],
-        "attitude_tilt": attitude_tilt <= float(
-            scenario["initial_attitude_range"]["max_tilt_deg"]
-        ),
-        "angular_speed": angular_norm <= float(
-            scenario["initial_angular_velocity_range"]["max_norm_rad_s"]
-        ),
-    }
+def _envelope_check(observed, scenario) -> dict:
+    envelope = InitialStateEnvelope.from_scenario(scenario)
+    if envelope is None:
+        return {
+            "checks": {},
+            "within_frozen_envelope": None,
+            "attitude_tilt_deg": _tilt_deg(observed["attitude_quaternion"]),
+            "angular_speed_rad_s": math.sqrt(
+                sum(value * value for value in observed["angular_velocity_rad_s"])
+            ),
+        }
+    check = envelope.check(
+        Observation(
+            position_m=tuple(observed["position_m"]),
+            velocity_m_s=tuple(observed["velocity_m_s"]),
+            attitude_quaternion=tuple(observed["attitude_quaternion"]),
+            angular_velocity_rad_s=tuple(observed["angular_velocity_rad_s"]),
+            main_engine_fuel=float(observed["main_engine_fuel"]),
+        )
+    )
     return {
-        "checks": checks,
-        "within_frozen_envelope": all(checks.values()),
-        "attitude_tilt_deg": attitude_tilt,
-        "angular_speed_rad_s": angular_norm,
+        "checks": dict(check.checks),
+        "within_frozen_envelope": check.within_envelope,
+        "attitude_tilt_deg": check.observed_tilt_deg,
+        "angular_speed_rad_s": check.angular_speed_rad_s,
     }
 
 
@@ -144,7 +144,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/ksp_mun_test.toml")
     parser.add_argument("--task-config", default="configs/mun_landing.toml")
-    parser.add_argument("--base-save", default="Mun landing-candidate-140p5-100m-legs")
+    parser.add_argument(
+        "--base-save",
+        default="Mun landing-apollo-candidate-140p5-100m-legs",
+        help="base save; defaults to the selected Apollo-like craft",
+    )
     parser.add_argument("--save-dir", type=Path)
     parser.add_argument("--prefix", default="Mun landing-bank-140p5")
     parser.add_argument(
@@ -255,7 +259,7 @@ def main() -> int:
                             angular_velocity_rad_s=requested_angular,
                         )
                         observed_clearance = float(observed["position_m"][2])
-                        envelope = _envelope_check(observed, observed_clearance, scenario)
+                        envelope = _envelope_check(observed, scenario)
                         attempts.append({
                             "attempt": attempt + 1,
                             "observed_surface_altitude_m": observed_clearance,
@@ -342,9 +346,7 @@ def main() -> int:
                         flight = vessel.flight(vessel.orbit.body.reference_frame)
                         observed = info.observed
                         observed_clearance = float(observed["position_m"][2])
-                        envelope = _envelope_check(
-                            observed, observed_clearance, scenario
-                        )
+                        envelope = _envelope_check(observed, scenario)
                         attempts.append(
                             {
                                 "attempt": attempt + 1,
@@ -353,7 +355,9 @@ def main() -> int:
                                 "requested_body_z_direction": list(requested_body_z),
                                 "requested_angular_velocity_rad_s": list(requested_angular),
                                 "observed_surface_altitude_m": observed_clearance,
-                                "within_80_120_m": 80.0 <= observed_clearance <= 120.0,
+                                "within_clearance_range": envelope["checks"].get(
+                                    "clearance"
+                                ),
                                 "position_within_range": (
                                     envelope["checks"]["position_x"]
                                     and envelope["checks"]["position_y"]
@@ -411,9 +415,11 @@ def main() -> int:
                         "observed_vertical_speed_m_s": float(flight.vertical_speed)
                         if flight is not None
                         else None,
-                        "clearance_within_80_120_m": (
-                            observed_clearance is not None
-                            and 80.0 <= observed_clearance <= 120.0
+                        "clearance_within_range": (
+                            None
+                            if envelope is None
+                            or envelope["checks"].get("clearance") is None
+                            else bool(envelope["checks"]["clearance"])
                         ),
                         "envelope": envelope,
                         "within_frozen_envelope": bool(
@@ -445,7 +451,7 @@ def main() -> int:
                 print(
                     f"[{index + 1}/{args.count}] {save_name}: "
                     f"clearance={entry.get('observed_surface_altitude_m')} m, "
-                    f"within_80_120={entry.get('clearance_within_80_120_m')}, "
+                    f"within_clearance={entry.get('clearance_within_range')}, "
                     f"within_envelope={entry.get('within_frozen_envelope')}, "
                     f"legs_deployed={bool(entry.get('legs')) and all(leg['deployed'] for leg in entry['legs'])}"
                 )

@@ -1,8 +1,11 @@
 import json
+from types import SimpleNamespace
 
 import pytest
+from mun_lander import SimConfig
 
 from mun_agent import nominal_risk
+from mun_agent.interface import deterministic_spec
 
 
 def test_decline_pairs_cover_clone_and_adjacent_online_and_cache_by_model(tmp_path, monkeypatch):
@@ -29,10 +32,11 @@ def test_decline_pairs_cover_clone_and_adjacent_online_and_cache_by_model(tmp_pa
                  episodes=[{"start_id": "start", "status": "crash"}])))
     visits = {"first_touchdowns": [{"start_id": "start", "status": "crash"}]}
     calls = []
-    def measure(model, policy, manifest):
+    def measure(model, policy, manifest, *, config):
+        assert config == SimConfig()
         calls.append(policy.name)
         return visits
-    monkeypatch.setattr(nominal_risk, "load_training_world_model", lambda path,device: None)
+    monkeypatch.setattr(nominal_risk, "load_training_world_model", lambda path,device: SimpleNamespace(spec=deterministic_spec(SimConfig())))
     monkeypatch.setattr(nominal_risk, "load_policy", lambda path,device: path)
     monkeypatch.setattr(nominal_risk, "policy_risk", measure)
     result = nominal_risk._drop_records(run, 31, m, tmp_path/"risk", "cpu")

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import platform
 from pathlib import Path
 
 import numpy as np
@@ -12,15 +13,6 @@ from mun_lander.evaluation import generate_initial_states, rollout
 
 ROOT = Path(__file__).resolve().parents[1]
 SUMMARY_PATH = ROOT / "docs" / "validation-summary.json"
-
-# The November evidence was produced by the first digest. The second version
-# adds in_target/precision_rate and serializes callable sweep controllers;
-# its existing output fields are checked against the archived flight below.
-EVALUATION_REPORT_CHANGE = (
-    "9d500c6749be946b98ba6fb150fec3cec23d24d0642021492a482e19d94c6469",
-    "6b3d688aba93b460013ca5816564f76a9815e6707a929730eb4d5fec0df45395",
-)
-
 
 @pytest.fixture(scope="module")
 def summary():
@@ -34,22 +26,22 @@ def test_summary_schema_and_sources_are_current(summary):
         source = ROOT / relative
         assert source.is_file(), f"summary references missing source {relative}"
         current = hashlib.sha256(source.read_bytes()).hexdigest()
-        if relative == "src/mun_lander/evaluation.py" and (recorded, current) == EVALUATION_REPORT_CHANGE:
-            continue
         assert current == recorded, (
             f"{relative} changed; rebuild docs/validation-summary.json with "
             "python examples/build_validation_summary.py")
 
 
-def test_summary_describes_the_default_configuration(summary):
+def test_summary_describes_the_legacy_pilot_configuration(summary):
+    # This summary explicitly selects the pilot configuration for historical comparison.
     assert summary["nominal_config"] == SimConfig().to_dict()
     assert summary["stability_window_s"] == SimConfig().landing.stability_time
 
 
 def test_recorded_start_manifests_are_reproducible(summary):
-    # The hash depends on NumPy's generator, so only check in the recorded stack.
-    if summary["environment"]["numpy"] != np.__version__:
-        pytest.skip(f"recorded NumPy {summary['environment']['numpy']}, running {np.__version__}")
+    # The independent fixed-flight numerical regression below also runs across platforms.
+    stack = {"numpy": np.__version__, "system": platform.system(), "machine": platform.machine()}
+    if any(summary["environment"][key] != value for key, value in stack.items()):
+        pytest.skip(f"exact manifest hashes require {summary['environment']}; running {stack}")
     config = SimConfig.from_dict(summary["nominal_config"])
     for key, spec in summary["starts"].items():
         manifest = generate_initial_states(config, spec["count"], spec["root_seed"], spec["split"])
