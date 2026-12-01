@@ -1,6 +1,7 @@
 """Calibrate an S3 world model and adapt its actor on separate target-domain interactions."""
 from collections import Counter, deque
 from dataclasses import asdict, dataclass
+import hashlib
 import json
 from itertools import combinations
 from pathlib import Path
@@ -30,12 +31,22 @@ MANIFEST_SHA = {
 }
 
 
-def verify_inputs(checkpoint, source_meta, validation_manifest, test_manifest):
+def verify_inputs(checkpoint, source_meta, validation_manifest, test_manifest, *, verify_pilot_hashes: bool = True):
     """Verify identities after load_dataset and load_manifest have validated contents."""
-    if file_hash(Path(checkpoint)) != CHECKPOINT_SHA or source_meta["replay_sha256"] != PREFILL_SHA:
+    checkpoint_sha = file_hash(Path(checkpoint))
+    replay_sha = source_meta["replay_sha256"]
+    if verify_pilot_hashes and (checkpoint_sha != CHECKPOINT_SHA or replay_sha != PREFILL_SHA):
         raise ValueError("adaptation requires the frozen seed-33 round-22 model and S3 source prefill")
+    if not verify_pilot_hashes and (not isinstance(replay_sha, str) or len(replay_sha) != 64
+                                    or any(c not in "0123456789abcdef" for c in replay_sha)):
+        raise ValueError("source replay requires a SHA-256 digest")
     for name, manifest in [("validation", validation_manifest), ("test", test_manifest)]:
-        if manifest["split"] != name or manifest["sha256"] != MANIFEST_SHA[name]:
+        if not verify_pilot_hashes:
+            # Both simulators and other backends can sign a split manifest with the repo's JSON convention.
+            payload = {key: value for key, value in manifest.items() if key != "sha256"}
+            if hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest() != manifest.get("sha256"):
+                raise ValueError(f"{name} manifest checksum mismatch")
+        if manifest["split"] != name or (verify_pilot_hashes and manifest["sha256"] != MANIFEST_SHA[name]):
             raise ValueError(f"unexpected {name} manifest")
 
 

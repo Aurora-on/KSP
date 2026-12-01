@@ -90,7 +90,7 @@ def _collect_episode(env, start, controller, noise_std, hard_parameters, action_
 
 def collect(*, seed: int, episodes: int, noise_levels: tuple[float, ...],
             random_fraction: float, hard_fraction: float = 0.0, manifest=None,
-            action_transform=None) -> tuple[Replay, dict]:
+            action_transform=None, config: SimConfig | None = None) -> tuple[Replay, dict]:
     """Mix uniform random actions with scripted actions at cycling noise levels.
 
     The hard fraction uses capped near-ground throttle and roll/pitch pulses.
@@ -110,7 +110,8 @@ def collect(*, seed: int, episodes: int, noise_levels: tuple[float, ...],
                                or not math.isfinite(std) or std < 0 for std in noise_levels):
         raise ValueError("noise_levels must contain finite nonnegative standard deviations")
 
-    config = SimConfig()
+    if config is None:
+        config = SimConfig()
     if manifest is None:
         manifest = generate_initial_states(config, episodes, seed, split="train")
     validate_manifest(manifest)
@@ -139,7 +140,7 @@ def collect(*, seed: int, episodes: int, noise_levels: tuple[float, ...],
     finally:
         env.close()
     return Replay(collected), {
-        "split": manifest["split"], "seed": seed, "episodes": episodes,
+        "split": manifest["split"], "seed": seed, "episodes": episodes, "source_config": config.to_dict(),
         "noise_levels": list(map(float, noise_levels)), "random_fraction": float(random_fraction),
         "hard_fraction": float(hard_fraction), "status_counts": dict(Counter(r["status"] for r in provenance)),
         "manifest": manifest, "train_manifest_sha256": manifest["sha256"],

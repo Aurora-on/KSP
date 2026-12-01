@@ -1,5 +1,7 @@
 """Transform the lander's native observations and actions at the agent boundary."""
 
+from numbers import Real
+
 import numpy as np
 from mun_lander import SimConfig
 
@@ -29,17 +31,51 @@ def deterministic_spec(config: SimConfig, ground_epsilon_m: float = 3e-6) -> dic
     The default lies below the smallest positive altitude in m2r-train
     (7.19e-6 m). Legacy RSSM preprocessing retains its original semantics.
     """
-    if isinstance(ground_epsilon_m, bool) or not np.isfinite(ground_epsilon_m) or ground_epsilon_m <= 0:
+    if (not isinstance(ground_epsilon_m, Real) or isinstance(ground_epsilon_m, bool)
+            or not np.isfinite(ground_epsilon_m) or ground_epsilon_m <= 0):
         raise ValueError("ground_epsilon_m must be positive and finite")
     spec = interface_spec(config, ground_history=True)
     return dict(spec, ground_epsilon_m=float(ground_epsilon_m),
                 episode_step_cap=int(np.ceil(config.max_time / config.control_dt)))
 
 
-def validate_deterministic_spec(saved: dict, config: SimConfig) -> None:
+def config_from_spec(spec: dict) -> SimConfig:
+    """Restore the complete simulator configuration serialized by interface_spec."""
+    if not isinstance(spec, dict) or not isinstance(spec.get("source_config"), dict):
+        raise ValueError("missing interface source_config")
+    try:
+        config = SimConfig.from_dict(spec["source_config"])
+    except (TypeError, ValueError, KeyError) as exc:
+        raise ValueError("invalid interface source_config") from exc
+    if spec["source_config"] != config.to_dict():
+        raise ValueError("incomplete interface source_config")
+    return config
+
+
+def dataset_config(record, config=None):
+    """Use a collection's calibrated vehicle; older collections used the pilot defaults."""
+    if "source_config" in record:
+        recorded = config_from_spec(record)
+        if config is not None and config != recorded:
+            raise ValueError("requested simulator config differs from collection source_config")
+        return recorded
+    return SimConfig() if config is None else config
+
+
+def validate_deterministic_spec(saved: dict, expected_config: SimConfig | None = None) -> None:
     if not isinstance(saved, dict) or "ground_epsilon_m" not in saved:
         raise ValueError("missing deterministic state specification")
-    if saved != deterministic_spec(config, saved["ground_epsilon_m"]):
+    config = config_from_spec(saved) if expected_config is None else expected_config
+    expected = deterministic_spec(config, saved["ground_epsilon_m"])
+    scales = saved.get("scales")
+    if (not isinstance(scales, dict) or scales.keys() != expected["scales"].keys()
+            or any(not isinstance(value, Real) or isinstance(value, bool)
+                   or not np.isfinite(value) or value <= 0 for value in scales.values())):
+        raise ValueError("invalid deterministic feature scales")
+    if expected_config is None:
+        # Stored scales define inference coordinates; an explicit target config requests the canonical scales.
+        expected["scales"] = scales
+    if saved != expected:
         raise ValueError("deterministic state specification mismatch")
 
 
@@ -87,7 +123,18 @@ def preprocess(obs, spec: dict) -> np.ndarray:
     ), axis=-1, dtype=np.float32)
 
 
-def episode_features(obs, spec):
+def ground_frames(obs, spec, contact=None):
+    """Resolve frame-aligned measured contact, falling back to the checkpoint height rule."""
+    height = np.asarray(obs)[..., 2]
+    if contact is None:
+        return height < spec["ground_epsilon_m"] if "ground_epsilon_m" in spec else height == 0
+    ground = np.asarray(contact)
+    if ground.dtype != np.bool_ or ground.shape != height.shape:
+        raise ValueError("contact must supply one boolean per observation")
+    return ground
+
+
+def episode_features(obs, spec, *, contact=None):
     """Encode a complete episode using the ground and clock rules in its contract."""
     features = preprocess(obs, spec)
     cap = spec.get("ground_history_cap", 0)
@@ -96,8 +143,7 @@ def episode_features(obs, spec):
     if features.ndim != 2:
         raise ValueError("ground history requires one complete episode in temporal order")
     index = np.arange(1, len(obs) + 1)
-    height = np.asarray(obs)[:, 2]
-    ground = height < spec["ground_epsilon_m"] if "ground_epsilon_m" in spec else height == 0
+    ground = ground_frames(obs, spec, contact)
     last_air = np.maximum.accumulate(np.where(ground, 0, index))
     duration = np.minimum(index - last_air, cap).astype(np.float32) / cap
     if "episode_step_cap" in spec:

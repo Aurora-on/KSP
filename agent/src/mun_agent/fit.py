@@ -11,7 +11,7 @@ import torch
 from mun_lander import SimConfig
 
 from .dataset import load_dataset
-from .interface import episode_features, interface_spec, to_internal_action, validate_interface_spec
+from .interface import config_from_spec, dataset_config, episode_features, interface_spec, to_internal_action, validate_interface_spec
 from .world_model import WorldModel
 
 
@@ -64,26 +64,26 @@ def code_version():
 
 def tensors(replay, config, rng, spec, device, frame_features=None):
     if frame_features is None:
-        frame_features = [episode_features(ep.obs, spec) for ep in replay.episodes]
+        frame_features = [episode_features(ep.obs, spec, contact=ep.contact) for ep in replay.episodes]
     batch = replay.sample(config.batch_size, config.length, rng, frame_features=frame_features)
     arrays = (batch["features"], to_internal_action(batch["action"]),
               batch["reward"], batch["is_terminal"], batch["mask"])
     return tuple(torch.as_tensor(a, device=device) for a in arrays)
 
 
-def fit(settings, dataset_path, out, seed, device):
+def fit(settings, dataset_path, out, seed, device, *, config: SimConfig | None = None):
     start = time.perf_counter()
-    config = FitConfig(**settings["fit"])
+    fit_config = FitConfig(**settings["fit"])
     replay, record = load_dataset(dataset_path)
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
     model = WorldModel(**settings["model"]).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
-    spec = interface_spec(SimConfig(), ground_history=settings["model"].get("ground_history", False))
-    frames = [episode_features(ep.obs, spec) for ep in replay.episodes]
+    optimizer = torch.optim.Adam(model.parameters(), lr=fit_config.learning_rate)
+    spec = interface_spec(dataset_config(record, config), ground_history=settings["model"].get("ground_history", False))
+    frames = [episode_features(ep.obs, spec, contact=ep.contact) for ep in replay.episodes]
     mean_features = sum(f[:, :16].sum(0, dtype=np.float64) for f in frames) / sum(map(len, frames))
     # Keep identical real transitions for both measurements, independent of training draws.
-    probe = tensors(replay, config, np.random.default_rng([seed, 1]), spec, device, frames)
+    probe = tensors(replay, fit_config, np.random.default_rng([seed, 1]), spec, device, frames)
     provenance = {"config": settings, "seed": seed, "device": str(device), "code": code_version(),
                   "train_episodes": len(replay.episodes), "collection_seed": record["seed"],
                   "train_manifest_sha256": record["train_manifest_sha256"],
@@ -100,11 +100,11 @@ def fit(settings, dataset_path, out, seed, device):
 
     with torch.no_grad():
         before = {k: v.item() for k, v in model.loss(*probe, sample=False).items()}
-    if config.checkpoint_every:
+    if fit_config.checkpoint_every:
         snapshot(out / "step-000000.pt", 0)
     with (out / "metrics.jsonl").open("x", encoding="utf-8") as log:
-        for update in range(1, config.updates + 1):
-            losses = model.loss(*tensors(replay, config, rng, spec, device, frames))
+        for update in range(1, fit_config.updates + 1):
+            losses = model.loss(*tensors(replay, fit_config, rng, spec, device, frames))
             optimizer.zero_grad(set_to_none=True)
             losses["loss"].backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=100.0, error_if_nonfinite=True)
@@ -114,10 +114,10 @@ def fit(settings, dataset_path, out, seed, device):
             metrics.update(update=update, env_steps=record["env_steps"], elapsed_s=elapsed,
                            updates_per_second=update / elapsed)
             log.write(json.dumps(metrics, allow_nan=False) + "\n")
-            if config.checkpoint_every and update % config.checkpoint_every == 0:
+            if fit_config.checkpoint_every and update % fit_config.checkpoint_every == 0:
                 log.flush()
                 snapshot(out / f"step-{update:06d}.pt", update)
-            if time.perf_counter() - start >= config.max_seconds:
+            if time.perf_counter() - start >= fit_config.max_seconds:
                 break
     with torch.no_grad():
         after = {k: v.item() for k, v in model.loss(*probe, sample=False).items()}
@@ -131,11 +131,13 @@ def fit(settings, dataset_path, out, seed, device):
     return summary
 
 
-def load_world_model(path, device, env_config):
+def load_world_model(path, device, env_config: SimConfig | None = None):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     schema = checkpoint["schema_version"]
     if schema not in (1, 2, 3):
         raise ValueError("unsupported world-model checkpoint")
+    if env_config is None:
+        env_config = config_from_spec(checkpoint["interface"])
     validate_interface_spec(checkpoint["interface"], env_config, legacy=schema < 3,
                             ground_history=checkpoint["config"]["model"].get("ground_history", False))
     model = WorldModel(**checkpoint["config"]["model"], legacy_reward=(schema == 1))

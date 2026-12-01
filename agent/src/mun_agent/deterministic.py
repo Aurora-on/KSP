@@ -159,12 +159,12 @@ def decode_reward(symlog):
     return symlog.sign() * symlog.abs().expm1()
 
 
-def load_deterministic(path, device="cpu"):
+def load_deterministic(path, device="cpu", *, expected_config: SimConfig | None = None):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     if checkpoint.get("model_type") != "deterministic" or checkpoint.get("schema_version") != 1:
         raise ValueError("unsupported deterministic checkpoint")
     spec = checkpoint["interface_spec"]
-    validate_deterministic_spec(spec, SimConfig())
+    validate_deterministic_spec(spec, expected_config)
     settings = checkpoint["config"]
     model = DeterministicModel(spec, width=settings["width"], event_weight=settings["event_weight"],
                                kinematic=settings.get("kinematic", False),

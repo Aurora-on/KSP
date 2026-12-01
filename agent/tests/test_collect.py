@@ -84,7 +84,8 @@ def test_action_and_outcome_metadata_remain_separate(monkeypatch):
     assert metadata["status_counts"] == {"timeout": 1}
     assert record["touchdown_speed"] is None and record["touchdown_tilt_deg"] is None
     ep = replay.episodes[0]
-    assert set(vars(ep)) == {"obs", "action", "reward", "terminated", "truncated", "dt"}
+    assert set(vars(ep)) == {"obs", "action", "reward", "terminated", "truncated", "dt", "contact"}
+    assert ep.contact is None
     np.testing.assert_array_equal(ep.action[0], applied)
     np.testing.assert_array_equal(ep.obs[-1], final)
     assert ep.truncated[-1] and not ep.terminated[-1]

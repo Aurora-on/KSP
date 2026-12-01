@@ -11,7 +11,7 @@ from mun_lander import LanderEnv, SimConfig
 from mun_lander.evaluation import rollout
 
 from .collect import _collect_episode
-from .interface import to_internal_action, to_native_action
+from .interface import ground_frames, to_internal_action, to_native_action
 from .replay import Replay
 
 
@@ -72,14 +72,14 @@ def collect_from_manifest(policy, manifest, *, noise_std=.1, action_transform=No
         env.close()
     return Replay(collected), {
         "split": "train", "seed": seed, "episodes": episodes, "manifest": manifest,
+        "source_config": config.to_dict(),
         "train_manifest_sha256": manifest["sha256"], "reset_seeds": [s["seed"] for s in manifest["starts"]],
         "status_counts": dict(Counter(row["status"] for row in rows)), "episode_provenance": rows,
         "env_steps": sum(map(len, collected)),
     }
 
 
-def policy_trajectories(policy, manifest):
-    config = SimConfig()
+def policy_trajectories(policy, manifest, *, config: SimConfig = SimConfig()):
     for entry in manifest["starts"]:
         yield rollout(config, entry["initial_state"], entry["seed"], policy, record=True)
 
@@ -107,12 +107,12 @@ def compare_returns(model, actor, manifest, trajectories, *, horizon=32, throttl
     starts, real_first_actions, records, episodes = [], [], [], []
     for entry, (outcome, traj) in zip(manifest["starts"], trajectories, strict=True):
         length = outcome["transitions"]
-        features = episode_features(traj["observations"], model.spec)
+        features = episode_features(traj["observations"], model.spec, contact=traj.get("contact"))
         last_full = max(0, length - horizon)
         origins = {"reset": 0, "middle": min(length // 2, last_full), "terminal": last_full}
         height = traj["observations"][:, 2]
-        contact = np.flatnonzero((height[:-1] >= model.spec["ground_epsilon_m"])
-                                 & (height[1:] < model.spec["ground_epsilon_m"]))
+        ground = ground_frames(traj["observations"], model.spec, traj.get("contact"))
+        contact = np.flatnonzero(~ground[:-1] & ground[1:])
         if contact.size:
             origins["first_contact"] = min(last_full, max(0, int(contact[0]) - horizon // 2))
         touchdown = outcome["touchdown"]

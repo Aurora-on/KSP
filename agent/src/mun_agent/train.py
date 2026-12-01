@@ -19,7 +19,7 @@ from .deterministic import DeterministicModel, load_deterministic
 from .deterministic_fit import EpisodeWindows
 from .fit import code_version
 from .imagination import Actor, Critic, update_actor_critic
-from .interface import to_native_action
+from .interface import config_from_spec, dataset_config, to_native_action
 from .policy import Policy, policy_checkpoint
 from .replay import Episode, Replay
 from .vertical import collect_policy, evaluate_vertical, load_validation, vertical_manifest
@@ -295,9 +295,12 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
     rng = np.random.default_rng(seed)
     out = Path(out)
     prefill, meta = load_dataset(prefill_path)
+    model, initial = load_deterministic(world_model_path, device)
+    spec = model.spec
+    env_config = dataset_config(meta, config_from_spec(spec))
     is_nominal = c["task"] == "nominal"
     if is_nominal:
-        manifest = nominal.load_manifest(validation_path, "validation")
+        manifest = nominal.load_manifest(validation_path, "validation", config=env_config)
         if meta["manifest"].get("diagnostic") is not None:
             raise ValueError("S3 requires full nominal simulator prefill episodes")
     else:
@@ -306,8 +309,6 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
         raise ValueError("S2 requires vertical prefill episodes")
     if {s["seed"] for s in manifest["starts"]}.intersection(meta["reset_seeds"]):
         raise ValueError("prefill overlaps the validation manifest")
-    model, initial = load_deterministic(world_model_path, device)
-    spec = model.spec
     wm_arch = {k:initial["config"].get(k, False) for k in ("width", "event_weight", "kinematic", "contact_margin")}
     static = EpisodeWindows(prefill, meta, spec, device)
     near_static = _near(static, spec, c)
@@ -370,6 +371,9 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
                                                world_model_path=str(world_model_path)))
     if is_nominal:
         print(f"Nominal simulator training, seed {seed}, hardware {_hardware(device)}", file=sys.stderr, flush=True)
+    # The legacy pilot callbacks also accept the original two positional evaluation arguments.
+    from mun_lander import SimConfig
+    env_kwargs = {} if env_config == SimConfig() else {"config": env_config}
     collect_batch = nominal.collect_policy if is_nominal else collect_policy
     evaluate_policy = nominal.evaluate_nominal if is_nominal else evaluate_vertical
     prior_time = progress["elapsed_s"]
@@ -408,7 +412,7 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
         _publish_files(out, progress, improved, state)
 
     def validate(iteration, phase="online"):
-        result = evaluate_policy(timed_policy, manifest)
+        result = evaluate_policy(timed_policy, manifest, **env_kwargs)
         if is_nominal:
             progress["latest_nominal_validation"] = result
         row = {k:v for k,v in result.items() if k not in ("config", "controller_config", "episodes")}
@@ -449,7 +453,8 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
             check_budget()
             collect_seed = seed * 1_000_000 + iteration
             collecting_since = time.monotonic()
-            batch, record = collect_batch(collection_policy, seed=collect_seed, episodes=c["collect_episodes"], noise_std=c["noise_std"])
+            batch, record = collect_batch(collection_policy, seed=collect_seed, episodes=c["collect_episodes"],
+                                          noise_std=c["noise_std"], **env_kwargs)
             env_hz = record["env_steps"] / (time.monotonic() - collecting_since)
             fifo.extend(batch.episodes)
             outcomes.extend(record["episode_provenance"])

@@ -7,6 +7,7 @@ from mun_lander import SimConfig
 
 from .collect import collect
 from .dataset import file_hash, load_dataset, save_dataset
+from .interface import config_from_spec, dataset_config
 from .policy_commands import add_policy_commands
 
 
@@ -34,11 +35,12 @@ def report_deterministic(args, settings, device, parser):
 
     if args.rssm_checkpoint is None:
         parser.error("deterministic wm-report requires --rssm-checkpoint for its comparison")
-    model, saved = load_deterministic(args.checkpoint, device)
+    model, saved = load_deterministic(args.checkpoint, device, expected_config=args.sim_config)
     if settings != saved["config"]:
         parser.error("deterministic report configuration differs from checkpoint")
-    rssm, baseline = load_world_model(args.rssm_checkpoint, device, SimConfig())
+    rssm, baseline = load_world_model(args.rssm_checkpoint, device, config_from_spec(saved["interface_spec"]))
     replay, metadata = load_dataset(args.data)
+    dataset_config(metadata, config_from_spec(saved["interface_spec"]))
     starts = {s["seed"] for s in metadata["manifest"]["starts"]}
     if args.training_diagnostic:
         role = "training"
@@ -107,6 +109,8 @@ def main(argv=None):
     report.add_argument("--training-diagnostic", action="store_true",
                         help="score the checkpoint's exact training replay and label it as training")
     add_policy_commands(commands)
+    for command in (gather, train, fit_det, report):
+        command.add_argument("--sim-config", type=SimConfig.from_json, help="calibrated simulator JSON")
     args = parser.parse_args(argv)
     if hasattr(args, "handler"):
         print(json.dumps(args.handler(args), allow_nan=False))
@@ -142,7 +146,7 @@ def main(argv=None):
         config = settings["collect"].copy()
         if args.episodes is not None:
             config["episodes"] = args.episodes
-        replay, metadata = collect(seed=args.seed, **config)
+        replay, metadata = collect(seed=args.seed, config=args.sim_config, **config)
         save_dataset(args.out, replay, metadata)
         result = {"episodes": len(replay.episodes), "env_steps": metadata["env_steps"],
                   "manifest_sha256": metadata["train_manifest_sha256"],
@@ -152,22 +156,23 @@ def main(argv=None):
         device = computation_device(args.device)
         if args.command == "train":
             override(settings, args.set)
-            result = fit(settings, args.data, args.out, args.seed, device)
+            result = fit(settings, args.data, args.out, args.seed, device, config=args.sim_config)
         elif args.command == "fit-deterministic":
             from .deterministic_fit import fit_deterministic
-            result = fit_deterministic(args.data, args.dev_data, args.out, settings, args.seed, device)
+            result = fit_deterministic(args.data, args.dev_data, args.out, settings, args.seed, device, config=args.sim_config)
         elif deterministic:
             result = report_deterministic(args, settings, device, parser)
         else:
             if args.rssm_checkpoint is not None or args.benchmark is not None:
                 parser.error("--rssm-checkpoint and --benchmark are only used for a deterministic comparison")
             from .wm_report import open_loop_report
-            model, checkpoint = load_world_model(args.checkpoint, device, SimConfig())
+            model, checkpoint = load_world_model(args.checkpoint, device, args.sim_config)
             defaults = dict(ground_history=False, event_weight=1., free_nats=1.,
                             dynamics_scale=1., representation_scale=.1)
             if (defaults | settings["model"]) != (defaults | checkpoint["config"]["model"]):
                 parser.error("report model configuration differs from checkpoint")
             replay, metadata = load_dataset(args.data)
+            dataset_config(metadata, config_from_spec(checkpoint["interface"]))
             starts = {s["seed"] for s in metadata["manifest"]["starts"]}
             if args.training_diagnostic and metadata["replay_sha256"] != checkpoint["train_replay_sha256"]:
                 parser.error("training diagnostic requires the checkpoint's exact training replay")

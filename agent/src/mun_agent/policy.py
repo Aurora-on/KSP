@@ -4,12 +4,12 @@ import torch
 from mun_lander import SimConfig
 
 from .imagination import Actor
-from .interface import preprocess, to_native_action, validate_deterministic_spec
+from .interface import ground_frames, preprocess, to_native_action, validate_deterministic_spec
 
 
 class Policy:
-    def __init__(self, actor, spec):
-        validate_deterministic_spec(spec, SimConfig())
+    def __init__(self, actor, spec, expected_config: SimConfig | None = None):
+        validate_deterministic_spec(spec, expected_config)
         self.actor = actor
         self.spec = spec
         self.reset()
@@ -18,13 +18,13 @@ class Policy:
         self.ground_steps = 0
         self.steps = 0
 
-    def state(self, obs):
+    def state(self, obs, *, contact=None):
         """Consume one observed frame and return its causal 18-dimensional state."""
         physical = preprocess(obs, self.spec)
         if physical.shape != (16,):
             raise ValueError("policy expects one raw 14-dimensional observation")
         cap = self.spec["ground_history_cap"]
-        if obs[2] < self.spec["ground_epsilon_m"]:
+        if ground_frames(obs, self.spec, contact):
             self.ground_steps = min(cap, self.ground_steps + 1)
         else:
             self.ground_steps = 0
@@ -35,9 +35,9 @@ class Policy:
         return np.concatenate((physical, history))
 
     @torch.inference_mode()
-    def __call__(self, obs):
+    def __call__(self, obs, *, contact=None):
         device = next(self.actor.parameters()).device
-        state = torch.from_numpy(self.state(obs)).to(device)
+        state = torch.from_numpy(self.state(obs, contact=contact)).to(device)
         return to_native_action(self.actor(state).cpu().numpy())
 
 
@@ -48,10 +48,10 @@ def policy_checkpoint(actor, spec):
             "actor": actor.state_dict()}
 
 
-def load_policy(checkpoint_path, device="cpu"):
+def load_policy(checkpoint_path, device="cpu", *, expected_config: SimConfig | None = None):
     saved = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     if saved.get("policy_schema_version") != 1:
         raise ValueError("unsupported policy checkpoint")
     actor = Actor(**saved["actor_spec"])
     actor.load_state_dict(saved["actor"])
-    return Policy(actor.to(device).eval(), saved["interface_spec"])
+    return Policy(actor.to(device).eval(), saved["interface_spec"], expected_config)
