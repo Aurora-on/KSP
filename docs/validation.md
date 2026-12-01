@@ -130,6 +130,59 @@ This is a five-sample adapter smoke run with the same seed used for the reset
 pilot; it is not the final fixed bank, a training split or a task-readiness
 acceptance. The readiness flags remain false.
 
+## 2026-12-02 — Expanded runtime and fixed regression bank
+
+The runtime acceptance probe was expanded to 20 sampled states and repeated
+once with the same seed:
+
+```sh
+.venv/bin/python scripts/probe_task_acceptance.py --execute \
+  --seed 33 --count 20 --output reports/ksp-runtime-acceptance-seed33-20.json
+.venv/bin/python scripts/probe_task_acceptance.py --execute \
+  --seed 33 --count 20 --output reports/ksp-runtime-acceptance-seed33-20-repeat.json
+```
+
+Both runs reached `20/20` `safe_landing` and `20/20` safe-in-target with no
+reset failures. The first run needed two reset attempts for 10 states and three
+for 10 states; the repeat needed two for 9 and three for 11. Observed starts
+were `81.59–102.10 m` clearance, `-7.80` to `-3.04 m/s` vertical speed,
+`2.70–11.96°` tilt and `0.0113–0.0473 rad/s` angular speed. Landing error was
+`0.279–2.996 m` (mean `1.526 m`) and mean main fuel used was `71.69 kg`. The
+repeat had `81.56–116.80 m` clearance, `-7.87` to `-3.00 m/s` vertical speed,
+`2.66–11.96°` tilt, `0.0113–0.0499 rad/s` angular speed, mean landing error
+`1.505 m` and mean fuel `71.96 kg`. Same requested states did not reproduce
+the exact observed start: one retry sequence moved from `101.33 m` to
+`116.80 m` and changed fuel use from `73.23 kg` to `79.07 kg`, while remaining
+inside the envelope and safe. This confirms runtime reset is best-effort, not
+an exact initial-state reproduction.
+
+A five-state fixed regression bank was selected from the same deterministic
+sequence at indices `0,7,10,11,18` to cover nominal, high vertical speed, high
+tilt, high angular speed and high landing-error cases:
+
+| Index | Save | Observed clearance (m) | Reset attempts | Save SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| 0 | `Mun landing-regression-140p5-33-00` | 89.72 | 2 | `d4dd20e1b9ad72faa13ec1c4fdef32846e8cd4081993d3b74e9a796db3899778` |
+| 7 | `Mun landing-regression-140p5-33-07` | 90.15 | 1 | `952765bc1ef9591659e5bd34f61c27b5bc96341f3bd3df3da074e09670336f40` |
+| 10 | `Mun landing-regression-140p5-33-10` | 82.69 | 3 | `b01751ccabc5fb50a3f60356b5d1e2121d07a32b41e2797d49c3be5c89cd6f95` |
+| 11 | `Mun landing-regression-140p5-33-11` | 81.72 | 3 | `3f07b726c13abc3f6b211e65ddd5249f02ead92d79b5289f545a55de25fc64b7` |
+| 18 | `Mun landing-regression-140p5-33-18` | 87.37 | 3 | `bf125e55c2c264595d9a37df18a22081ea7031f0e204d02a30c9dbef60771620` |
+
+The bank was generated with `create_initial_save` at the verified `80–120 m`
+range and all entries reloaded with `within_frozen_envelope=true` and four
+deployed legs. Running the external scripted policy twice from each save gave
+`5/5` safe and safe-in-target both times. First-run landing errors were
+`0.866–2.943 m`, first-touch speeds `0.441–0.556 m/s`, tilts `0.440–1.948°`
+and angular speeds `0.00115–0.00801 rad/s`; the repeat stayed safe with
+landing errors `0.843–2.922 m`. Mean main fuel used was `70.75 kg` on the
+first run and `70.73 kg` on the repeat. The five save hashes above identify the
+local snapshots; the craft-file hash is still missing.
+
+These results cover a small fixed regression bank, not a formal evaluation
+split or a task-readiness acceptance. The runtime sample's 20/20 result still
+has a wide confidence bound, damage semantics remain unvalidated, and the
+readiness flags remain false.
+
 ## 2026-12-01 — Apollo simulator/KSP parity probe
 
 `scripts/probe_parity.py` was run three times against the Apollo-like base
