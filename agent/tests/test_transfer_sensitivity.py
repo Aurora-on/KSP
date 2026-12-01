@@ -17,13 +17,13 @@ def sweep(monkeypatch):
 
 def test_rescale_preserves_tank_fraction_and_input():
     obs = np.arange(4 * 14, dtype=np.float32).reshape(2, 2, 14)
-    obs[..., 13] = [[0, 1250], [2500, 5000]]
+    obs[..., 13] = [[0, 425], [850, 1700]]
     obs.setflags(write=False)
-    result = rescale_fuel(obs, source_capacity_kg=600, target_capacity_kg=5000)
+    result = rescale_fuel(obs, source_capacity_kg=600, target_capacity_kg=1700)
     assert result.dtype == obs.dtype and not np.shares_memory(result, obs)
     np.testing.assert_array_equal(result[..., :13], obs[..., :13])
     np.testing.assert_array_equal(result[..., 13], [[0, 150], [300, 600]])
-    np.testing.assert_array_equal(obs[..., 13], [[0, 1250], [2500, 5000]])
+    np.testing.assert_array_equal(obs[..., 13], [[0, 425], [850, 1700]])
     obs_int = np.ones(14, dtype=int)
     assert rescale_fuel(obs_int, source_capacity_kg=1, target_capacity_kg=2)[13] == .5
 
@@ -33,7 +33,7 @@ def test_rescale_rejects_nonfinite_observations(index, value):
     obs = np.zeros(14)
     obs[index] = value
     with pytest.raises(ValueError):
-        rescale_fuel(obs, source_capacity_kg=600, target_capacity_kg=5000)
+        rescale_fuel(obs, source_capacity_kg=600, target_capacity_kg=1700)
 
 
 @pytest.mark.parametrize("source,target", [(0, 1), (-1, 1), (np.inf, 1), (1, 0), (1, np.nan)])
@@ -51,9 +51,9 @@ def test_condition_parameters(sweep):
     cases = sweep.conditions()
     base = SimConfig().vehicle
     assert cases["nominal"].config().vehicle == base
-    for name, thrust in [("thrust_ksp_limited", 60_000), ("thrust_ksp_full", 240_000)]:
+    for name, thrust in [("thrust_ksp_limited", 15_000), ("thrust_ksp_full", 60_000)]:
         cfg = cases[name].config().vehicle
-        assert cfg.max_thrust / base.max_thrust == pytest.approx((thrust / 11_460) / (9_000 / 1_800), rel=1e-12)
+        assert cfg.max_thrust / base.max_thrust == pytest.approx((thrust / 4_858.5) / (9_000 / 1_800), rel=1e-12)
         assert cfg.inertia == base.inertia
     inertia = np.asarray(base.inertia)
     np.testing.assert_allclose(cases["inertia_alpha_est"].config().vehicle.inertia, inertia * (.75 / .07), rtol=1e-12)

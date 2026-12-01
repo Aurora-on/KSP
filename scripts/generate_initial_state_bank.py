@@ -144,7 +144,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/ksp_mun_test.toml")
     parser.add_argument("--task-config", default="configs/mun_landing.toml")
-    parser.add_argument("--base-save", default="Mun landing-candidate-140p5-100m-legs")
+    parser.add_argument(
+        "--base-save",
+        default="Mun landing-apollo-candidate-140p5-100m-legs",
+        help="base save; defaults to the selected Apollo-like craft",
+    )
     parser.add_argument("--save-dir", type=Path)
     parser.add_argument("--prefix", default="Mun landing-bank-140p5")
     parser.add_argument(

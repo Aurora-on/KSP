@@ -80,3 +80,13 @@ Requested-versus-observed residuals and reset timing are recorded. If the
 observed state remains outside the envelope after limited best-effort attempts,
 the reset is an infrastructure failure. Named snapshot banks remain available
 for stable fixed starts, but they are not bit-exact either.
+
+## Final craft selection (2026-12-01)
+
+The project lead selected the Apollo-like lander as the final task craft. This
+supersedes the 2026-11-25 selection of the two-stage lander for task
+integration. The Apollo-like base remains
+`Mun landing-apollo-candidate-140p5-100m-legs` with vessel name
+`阿卡佩罗-登录器`; the two-stage base remains archived as a calibration
+candidate and is not the task craft. Mass, inertia, engine, RCS and contact
+parameters for Apollo-like still require final measurement and configuration.

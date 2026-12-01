@@ -17,6 +17,7 @@ class KSPAssetManifestTests(unittest.TestCase):
             cls.manifest = tomllib.load(handle)
 
     def test_both_candidate_bases_are_declared(self):
+        self.assertEqual(self.manifest["selected_base"], "apollo")
         bases = self.manifest["base"]
         self.assertEqual(set(bases), {"two_stage", "apollo"})
         for name, base in bases.items():

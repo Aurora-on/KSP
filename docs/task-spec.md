@@ -10,7 +10,7 @@ The KSP adapter and the fast pretraining simulator MUST expose the same observat
 
 - Target body: Mun.
 - Target site: flat surface. The current target coordinate is in the config. The task frame is right-handed ENU (`x=east, y=north, z=up`) and clearance is measured to the contact patch; the named descent save remains **TBD**.
-- Lander: one fixed nominal craft. Mass, inertia tensor, engine and RCS properties are **TBD**.
+- Lander: one fixed nominal craft, selected as the Apollo-like lander on 2026-12-01. Mass, inertia tensor, engine and RCS properties are **TBD**.
 - Gravity: fixed nominal Mun gravity. OOD gravity is an evaluation condition, not the nominal task.
 - Initialization: randomize initial position, velocity and attitude for every training and evaluation method. Use the S3 distribution for target-relative position, velocity, attitude and body angular velocity. Its support and sampling law are recorded in the [decision table](nominal-task-decisions.md).
 - Sample initial clearance uniformly from 80 to 120 m, hold commands at 10 Hz of game time, and end the episode at 90 s. The target point and contact-patch clearance convention are recorded; the named descent save still requires a KSP decision/measurement.
@@ -31,7 +31,7 @@ The policy consumes numeric telemetry, not images:
 
 All values use SI units unless degrees are explicitly named. Frame transformations MUST be explicit and shared by both environments. Mass and inertia are diagnostic telemetry, excluded from policy and world-model input.
 
-Implementation note: the adapter reads the configured `main_engine_fuel_resources`, converts each resource amount to mass with its kRPC density, and reports the total in kg. The candidate craft uses LiquidFuel and Oxidizer; normalization remains **TBD**. kRPC returns attitude quaternions as `(x, y, z, w)` and angular velocity in rad/s. `Observation` stores that scalar-last order internally; `Observation.as_vector()` emits the simulator's scalar-first `(w, x, y, z)` layout at the shared 14-wide vector boundary. The adapter reads the inertial angular rate, rotates it into the KSP body frame and then applies the body mapping; it does not use `Vessel.angular_velocity` in the vessel frame, which is zero. The target frame, body reflection and contact-patch convention are recorded; the final craft mapping and normalization remain pending.
+Implementation note: the adapter reads the configured `main_engine_fuel_resources`, converts each resource amount to mass with its kRPC density, and reports the total in kg. The selected Apollo-like craft uses LiquidFuel and Oxidizer; normalization remains **TBD**. kRPC returns attitude quaternions as `(x, y, z, w)` and angular velocity in rad/s. `Observation` stores that scalar-last order internally; `Observation.as_vector()` emits the simulator's scalar-first `(w, x, y, z)` layout at the shared 14-wide vector boundary. The adapter reads the inertial angular rate, rotates it into the KSP body frame and then applies the body mapping; it does not use `Vessel.angular_velocity` in the vessel frame, which is zero. The target frame, body reflection and contact-patch convention are recorded; the final craft mapping and normalization remain pending.
 
 Do not hide an autopilot or attitude controller inside the environment. If one is used, it changes the task dynamics and MUST be documented as part of the action interface.
 
@@ -39,7 +39,7 @@ Do not hide an autopilot or attitude controller inside the environment. If one i
 
 - RCS pitch, yaw and roll commands.
 - Main-engine throttle in `[0, 1]`.
-The candidate-craft probes measured the same axis convention on both the two-stage and Apollo-like landers: positive `rcs_pitch` produces task-body +X angular acceleration, `rcs_yaw` produces +Y and `rcs_roll` produces +Z. This axis/sign mapping is the shared action convention; the gains below are craft-specific. The nominal control interval is 0.1 s of game time.
+The candidate-craft probes measured the same axis convention on both the two-stage and Apollo-like landers: positive `rcs_pitch` produces task-body +X angular acceleration, `rcs_yaw` produces +Y and `rcs_roll` produces +Z. The Apollo-like craft is now the final task craft; the two-stage row is retained as calibration history. This axis/sign mapping is the shared action convention; the gains below are craft-specific. The nominal control interval is 0.1 s of game time.
 
 | Craft | pitch gain | yaw gain | roll gain |
 | --- | --- | --- | --- |

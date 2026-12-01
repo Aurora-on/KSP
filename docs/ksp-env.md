@@ -163,8 +163,8 @@ KSP snapshot for a fixed-test bank.
 
 The two local base assets are identified in `configs/ksp_assets.toml`:
 
-- original two-stage lander: `Mun landing-candidate-140p5-100m-legs`
-- Apollo-like lander: `Mun landing-apollo-candidate-140p5-100m-legs`
+- Apollo-like lander (final task craft): `Mun landing-apollo-candidate-140p5-100m-legs`
+- original two-stage lander (calibration history): `Mun landing-candidate-140p5-100m-legs`
 
 Actual `.sfs` and `.craft` files are not committed. Keep them locally or in an
 external backup; the manifest records names and hashes.
@@ -211,7 +211,7 @@ is skipped there.
 
 # Fixed-test bank: persist named snapshots
 .venv/bin/python scripts/generate_initial_state_bank.py \
-  --base-save "Mun landing-candidate-140p5-100m-legs" \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
   --save-dir "/path/to/saves/Munar landing" \
   --persist-snapshots --count 5 --seed 33 \
   --output reports/initial-state-bank.json
@@ -231,7 +231,7 @@ apply. It restores the base snapshot and pauses at the end.
 
 ```sh
 .venv/bin/python scripts/benchmark_reset.py \
-  --base-save "Mun landing-candidate-140p5-100m-legs" \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
   --bank-save "Mun landing-bank-140p5-v4-33-00" \
   --count 5 --output reports/reset-benchmark.json
 ```

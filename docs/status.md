@@ -1,6 +1,6 @@
 # Current status
 
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-01
 
 This page is the single current-status entry point. It does not replace the
 task contract, decision log or validation record. Follow the
@@ -15,7 +15,8 @@ task contract, decision log or validation record. Follow the
 
 ## KSP integration
 
-- Candidate craft: two-stage lander and Apollo-like lander under evaluation.
+- Final craft: Apollo-like lander (`阿卡佩罗-登录器`). The two-stage lander is
+  retained as a calibration-history candidate, not the task craft.
 - Each candidate is tracked with a local descent base snapshot; actual KSP
   saves and craft files are **not** in Git.
 - `KSPEnv.reset(initial_state=...)` can load a base save and apply a sampled
@@ -34,8 +35,9 @@ task contract, decision log or validation record. Follow the
 
 ## Open blockers
 
-- Final craft choice and measured craft parameters.
-- Final craft confirmation; action-axis convention measured on both candidates; per-craft actuator gains and throttle delay remain calibration data.
+- Final Apollo-like craft parameters: mass, inertia, thrust, Isp, RCS gains and
+  contact offset.
+- Apollo-like craft confirmation; action-axis convention measured on both candidates; per-craft actuator gains and throttle delay remain calibration data.
 - Reset acceptance under the declared initial-state envelope, plus a fixed
   held-out bank; exact requested-state reproduction is not required.
 - KSP task-level safe landing under the frozen contract.
