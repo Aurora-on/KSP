@@ -28,6 +28,13 @@ class KSPAssetManifestTests(unittest.TestCase):
                 self.assertEqual(base["legs"], {"count": 4, "deployed": True})
                 self.assertTrue(base["gear"])
 
+    def test_reset_pilot_is_recorded(self):
+        pilot = self.manifest["reset_pilot"]
+        self.assertEqual(pilot["seed"], 33)
+        self.assertEqual(pilot["count"], 5)
+        self.assertTrue(pilot["runtime_states"])
+        self.assertFalse(pilot["fixed_bank_generated"])
+
     def test_game_files_are_not_marked_as_tracked(self):
         self.assertFalse(self.manifest["saves_are_committed"])
         self.assertEqual(self.manifest["status"], "local_asset_manifest")

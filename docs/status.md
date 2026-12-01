@@ -28,8 +28,11 @@ task contract, decision log or validation record. Follow the
   start with effective zero angular velocity; this is a documented KSP-specific
   behavior, not a match to the S3 angular-velocity distribution.
 - Observations now use right-handed ENU, contact-patch clearance and the
-  configured KSP body reflection; runtime reset remains best-effort and
-  unvalidated.
+  configured KSP body reflection; runtime reset remains best-effort.
+- The nominal KSP task profile is frozen to the Apollo-like base and
+  `normalized_input` RCS semantics. A seed-33, five-state runtime reset pilot
+  accepted 5/5 observed states after 2–3 best-effort attempts; the full fixed
+  bank and readiness flags remain open.
 - A thin `KSPGymEnv` exposes the adapter through Gymnasium's five-tuple API;
   KSP reward remains undefined (`reward_defined=false` unless a callback is
   supplied).
@@ -45,12 +48,15 @@ task contract, decision log or validation record. Follow the
 
 ## Open blockers
 
-- Final Apollo-like craft parameters: mass, inertia, thrust, Isp, RCS gains and
-  contact offset.
-- Apollo-like craft confirmation; action-axis convention measured on both candidates; per-craft actuator gains and throttle delay remain calibration data.
-- Reset acceptance under the declared initial-state envelope, plus a fixed
-  held-out bank; exact requested-state reproduction is not required.
-- KSP task-level safe landing under the frozen contract.
+- Final Apollo-like KSP craft/contact calibration: leg offset, damage
+  semantics and repeatable craft/hash verification. The simulator parameters
+  are recorded in `simulator/configs/apollo.json`.
+- Action-axis convention is measured; per-craft actuator gains and throttle
+  delay remain calibration data.
+- Full reset acceptance under the declared initial-state envelope, plus a fixed
+  held-out bank; the five-state pilot is not the final bank.
+- KSP 10 Hz task step/contact validation and safe landing under the frozen
+  contract.
 
 Work items and dependencies: [todo.md](todo.md)  
 Development order: [roadmap.md](roadmap.md)

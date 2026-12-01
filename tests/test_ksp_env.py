@@ -265,13 +265,14 @@ class AdapterTests(unittest.TestCase):
         env.close()
 
     def test_reset_and_step_refuse_unresolved_configuration(self):
-        env = KSPEnv(load_config(), connection=object())
+        config = load_config()
+        config.raw["scenario"]["save_name"] = "TBD"
+        config.raw["action"]["rcs_semantics"] = "TBD"
+        env = KSPEnv(config, connection=object())
         with self.assertRaises(ConfigurationError):
             env.reset()
         with self.assertRaises(ConfigurationError):
             env.step(Action())
-        # The root config now has a defined observation frame; only the
-        # action semantics and named-descent save remain unresolved.
 
     def test_infrastructure_errors_are_separate(self):
         for error in (KSPConnectionError, ResetError, TickError, VesselError):

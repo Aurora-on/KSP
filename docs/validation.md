@@ -2,6 +2,29 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-01 — KSP task profile smoke and reset pilot
+
+The nominal task profile now uses
+`Mun landing-apollo-candidate-140p5-100m-legs` and
+`[action].rcs_semantics = "normalized_input"`. A live task-profile smoke loaded
+the base with `reset()` (`mode="named_save"`, vessel `阿卡佩罗-登录器`, Flight
+scene, UT `406.06 s`), observed `85.69 m` contact-patch clearance and `1700 kg`
+main fuel, then ran one zero-action `0.1 s` step with five physics ticks and
+status `flying` (post-step clearance `84.36 m`). The base was restored and paused.
+
+A seed-33 runtime reset pilot generated five states from the declared initial
+state distribution and applied each after loading the base. All `5/5` observed
+states were inside the envelope after two or three best-effort attempts:
+
+- observed clearance: `85.0–102.5 m`;
+- observed tilt: `3.6–10.8°`;
+- observed angular speed: `0.027–0.045 rad/s`;
+- no reset errors.
+
+This is a pilot, not the final fixed bank: the full seed/count/split decision
+and persisted evaluation bank remain open. `initial_state_ready` and
+`reset_step_validated` stay `false`.
+
 ## 2026-12-01 — Apollo simulator/KSP parity probe
 
 `scripts/probe_parity.py` was run three times against the Apollo-like base

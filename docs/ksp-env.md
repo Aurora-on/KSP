@@ -65,9 +65,17 @@ Two non-task profiles exercise the live adapter:
 - `configs/ksp_mun_test.toml`: Mun orbit save file `Mun landing 1`, target at
   the candidate equatorial point recorded in the config.
 
-Both are explicitly marked `status = "adapter_test_only"` and keep
-the readiness flags are owned by the config. Do not report results from these
-profiles as Mun task results. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the target coordinate is in the normative config.
+Both are explicitly marked `status = "adapter_test_only"` and keep the
+readiness flags owned by the task config. Do not report results from these
+profiles as Mun task results.
+
+The nominal task profile now points at the Apollo-like base
+`Mun landing-apollo-candidate-140p5-100m-legs` with
+`[action].rcs_semantics = "normalized_input"`. Its reset policy uses runtime
+`Debug` states for the training distribution and a fixed snapshot bank for
+repeatable evaluation; the fixed bank has not yet been generated. A task-profile
+reset plus one zero-action `0.1 s` step was exercised live with five physics
+ticks. This is still a mechanical check, not a task landing. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the target coordinate is in the normative config.
 
 The adapter reads kRPC's native surface frame (`x=up, y=north, z=east`) and
 reflects it to the simulator's right-handed ENU target frame

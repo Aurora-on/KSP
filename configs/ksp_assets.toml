@@ -14,6 +14,14 @@ target_frame = "candidate_equatorial_140p5"
 control_hz = 10.0
 selected_base = "apollo"  # final craft selected 2026-12-01
 
+[reset_pilot]
+# Small runtime bank used to validate the observed-state envelope before the
+# full fixed-test bank is generated.
+seed = 33
+count = 5
+runtime_states = true
+fixed_bank_generated = false
+
 [base.two_stage]
 vessel_name = "两级着陆器"
 save_name = "Mun landing-candidate-140p5-100m-legs"

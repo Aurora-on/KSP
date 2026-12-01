@@ -9,11 +9,11 @@ The KSP adapter and the fast pretraining simulator MUST expose the same observat
 ## 1. Nominal scenario
 
 - Target body: Mun.
-- Target site: flat surface. The current target coordinate is in the config. The task frame is right-handed ENU (`x=east, y=north, z=up`) and clearance is measured to the contact patch; the named descent save remains **TBD**.
-- Lander: one fixed nominal craft, selected as the Apollo-like lander on 2026-12-01. Mass, inertia tensor, engine and RCS properties are **TBD**.
+- Target site: flat surface. The current target coordinate is in the config. The task frame is right-handed ENU (`x=east, y=north, z=up`) and clearance is measured to the contact patch; the Apollo-like named descent save is recorded in the task config and asset manifest.
+- Lander: one fixed nominal craft, selected as the Apollo-like lander on 2026-12-01. Simulator mass, inertia, engine and RCS values are recorded in `simulator/configs/apollo.json`; KSP craft identity/contact and damage calibration remain open.
 - Gravity: fixed nominal Mun gravity. OOD gravity is an evaluation condition, not the nominal task.
 - Initialization: randomize initial position, velocity and attitude for every training and evaluation method. Use the S3 distribution for target-relative position, velocity, attitude and body angular velocity. Its support and sampling law are recorded in the [decision table](nominal-task-decisions.md).
-- Sample initial clearance uniformly from 80 to 120 m, hold commands at 10 Hz of game time, and end the episode at 90 s. The target point and contact-patch clearance convention are recorded; the named descent save still requires a KSP decision/measurement.
+- Sample initial clearance uniformly from 80 to 120 m, hold commands at 10 Hz of game time, and end the episode at 90 s. The target point, contact-patch clearance convention and Apollo-like named descent save are recorded.
 
 The nominal task is fixed, but the agent must still see randomized initial states. "Fixed craft" does not mean fixed initial state.
 
@@ -54,7 +54,7 @@ Gains and throttle delay remain actuator-calibration data, not part of the 4-wid
 
 - Reset loads a named save/snapshot and checks `game_state_loads`. `SpaceCenter.can_save` describes saving, not loading; it must not block a load.
 - KSP reset is best-effort: loading or applying a `Debug` state can advance universal time and physics, so the requested and observed states can differ. The observed state is authoritative and is the episode start.
-- Acceptance requires the expected Flight scene and a usable vessel; once the final craft is frozen, it also requires the expected craft identity. The observed state must be inside the declared initial-state envelope. Exact reproduction of the requested state is not required. Record requested-versus-observed residuals and reset timing. The exact save name, snapshot hash, craft identity and numeric acceptance margin remain **TBD**.
+- Acceptance requires the expected Flight scene and a usable vessel; once the final craft is frozen, it also requires the expected craft identity. The observed state must be inside the declared initial-state envelope. Exact reproduction of the requested state is not required. Record requested-versus-observed residuals and reset timing. The save name and craft identity are recorded; the asset hash is in the local manifest and the numeric acceptance margin remains **TBD**.
 - Stepping uses kRPC 0.7 `hold_tick`, `next_tick` and `release_tick`. For consecutive task transitions, read the first observation and issue actions inside a control session. The adapter holds the physics tick across policy decisions and releases it on session exit. Standalone steps release their own hold. [Adapter API](ksp-env.md#stepping-by-game-time)
 - Record the actual universal-time delta for every step and compare it with the intended action interval.
 - Do not wait for streams while holding a tick. Use measured timing to detect hold timeouts.
@@ -104,7 +104,7 @@ Imagined transitions are never counted as KSP data. RQ2 variants use the same re
 The following MUST remain marked `TBD` until a decision is recorded:
 
 - Lander model and its mass/inertia/engine/RCS parameters.
-- Named descent save, reset construction, numeric acceptance margin and achievable readback residuals.
+- Reset construction, numeric acceptance margin and achievable readback residuals.
 - Final craft-specific body mapping, actuator axes/scaling and physical calibration.
 - Touchdown-detection tolerance and the mapping from KSP contact signals to an uninterrupted stable interval.
 - KSP interaction budget and per-group simulator budget.
