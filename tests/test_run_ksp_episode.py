@@ -94,3 +94,62 @@ class SingleEpisodeCliTests(unittest.TestCase):
         self.env.step.assert_called_once()
         self.assertFalse((self.output / "collection.json").exists())
         self.assertFalse((self.output / "replay.npz").exists())
+
+
+class RecordedContactTraceTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec("numpy"), "replay readback requires NumPy")
+    def test_recorded_apollo_clearance_crossing_reaches_replay_before_rebound(self):
+        import numpy as np
+        from test_ksp_env import _EnumValue, _FakeConnection
+
+        # Measured KSP free-fall trace in docs/validation.md. Drive only the
+        # transport fixture; run the actual held-frame runner, reward and recorder.
+        clearance = (0.785, 0.371, -0.005, -0.400, -0.022)
+        vertical_speed = (-19.698, -19.730, -19.762, -19.789, 3.179)
+        config, asset = cli.apollo_profile()
+        conn = _FakeConnection()
+        vessel = conn.space_center.active_vessel
+        vessel.name, vessel.orbit.body.name = asset["vessel_name"], "Mun"
+        vessel.parts.legs[0].part = SimpleNamespace(
+            bounding_box=lambda frame: ((0., -1., 0.), (0., 0., 0.))
+        )
+        conn.space_center._ut = 411.58
+        conn.space_center.load = lambda name: setattr(conn.krpc, "game_state_loads", 2)
+
+        def apply_tick(i):
+            vessel.surface_altitude = clearance[i] + 1.0
+            vessel.velocity = lambda frame: (vertical_speed[i], 0., 0.)
+            vessel.situation = _EnumValue("landed" if i == 4 else "sub_orbital")
+            vessel.parts.legs[0].is_grounded = i == 4
+
+        apply_tick(0)
+        conn.krpc.after_tick = apply_tick
+        env = cli.KSPEnv(config, connection=conn, enable_reward=True)
+        if find_spec("krpc") is None:
+            module = SimpleNamespace(ControlInputMode=SimpleNamespace(override=1))
+            self.enterContext(patch.dict("sys.modules", {"krpc.services.spacecenter": module}))
+        with TemporaryDirectory() as directory:
+            dest = Path(directory) / "recording"
+            recorder = cli.KSPRecorder(dest, split="validation", save_name="trace", craft="apollo")
+            recorder.metadata["backend_source"] = "fake_krpc"
+            result = cli.run_episode(cli.KSPVectorEnv(env), lambda _: (0., 0., 0., 0.),
+                                     save_name="trace", max_steps=1, recorder=recorder)
+            self.assertEqual(result["status"], "crash")
+            self.assertEqual(conn.krpc.completed_ticks, 2)
+            meta = json.loads((dest / "collection.json").read_text())
+            event = meta["episode_provenance"][0]["touchdown"]
+            self.assertAlmostEqual(event["preimpact_ut_s"], 411.60)
+            self.assertAlmostEqual(event["contact_ut_s"], 411.62)
+            self.assertAlmostEqual(event["preimpact_clearance_m"], 0.371)
+            self.assertAlmostEqual(event["clearance_m"], -0.005)
+            self.assertAlmostEqual(event["speed_m_s"], 19.730)
+            raw = json.loads((dest / "raw_episodes.jsonl").read_text())["steps"][0]
+            self.assertEqual(raw["touchdown"], event)
+            self.assertEqual(raw["tick_samples"][-1]["situation"], "sub_orbital")
+            self.assertEqual(raw["tick_samples"][-1]["grounded_legs"], 0)
+            with np.load(dest / "replay.npz", allow_pickle=False) as replay:
+                self.assertEqual(replay["contact"].tolist(), [False, True])
+                self.assertTrue(replay["terminated"][0])
+                self.assertAlmostEqual(replay["obs"][-1, 2], 0.)
+                self.assertAlmostEqual(replay["reward"][0], raw["reward"], places=4)
+                self.assertLess(raw["reward"], 0.)

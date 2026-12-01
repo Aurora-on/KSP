@@ -90,3 +90,41 @@ integration. The Apollo-like base remains
 `阿卡佩罗-登录器`; the two-stage base remains archived as a calibration
 candidate and is not the task craft. Mass, inertia, engine, RCS and contact
 parameters for Apollo-like still require final measurement and configuration.
+
+## KSP task profile and reset pilot (2026-12-01)
+
+The project lead approved the first KSP task-profile freeze:
+
+- Task base save: `Mun landing-apollo-candidate-140p5-100m-legs` (Apollo-like
+  lander `阿卡佩罗-登录器`).
+- `[action].rcs_semantics = "normalized_input"`.
+- Reset uses both paths: runtime `Debug` states for the training distribution
+  and a fixed snapshot bank for repeatable evaluation. The observed state is
+  always authoritative; exact requested-state reproduction is not required.
+- The initial runtime pilot uses seed `33`, five states, and the declared
+  initial-state envelope. The fixed bank has not yet been generated.
+
+The pilot accepted all five observed states after two or three best-effort
+attempts each. This is a pilot gate, not the final bank acceptance: the full
+seed/count/split decision and fixed-bank generation remain open, and the
+readiness flags stay `false`.
+
+The task profile no longer carries `save_name = "TBD"` or
+`rcs_semantics = "TBD"`. The remaining unresolved task values and acceptance
+margins are still recorded in [`configs/mun_landing.toml`](../configs/mun_landing.toml)
+and [`task-spec.md`](task-spec.md).
+
+## KSP touchdown safety uses the pre-impact sample (2026-12-01)
+
+The project lead decided that the touchdown speed, tilt and angular-speed
+limits apply to the first pre-impact sample. KSP's post-contact collision and
+suspension transients are not training targets and do not reclassify that
+touchdown. Later recontacts are recorded in `last_touchdown` and increment
+`touchdown_count`, but the first `touchdown` event remains the safety event;
+the 5 s stable window still requires continuous contact and resets on liftoff.
+
+This resolved the observed false crash where a low-speed first touch
+(`0.419 m/s`, tilt `0.060°`, angular speed `0.0079 rad/s`) was followed by a
+post-contact angular sample above `0.2 rad/s`. With the pre-impact rule, scripted
+runs from the Apollo base and a fixed low-altitude snapshot both reached
+`safe_landing`. Damage and part-survival semantics remain separate work.

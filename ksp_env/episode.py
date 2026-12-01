@@ -29,7 +29,12 @@ class VesselIntegrity:
 
 @dataclass(frozen=True)
 class ContactSample(VesselIntegrity):
-    """One contact-relevant telemetry sample in task-frame units."""
+    """One contact-relevant telemetry sample in task-frame units.
+
+    ``clearance_m`` is the unclamped contact-patch clearance. KSP's situation
+    and leg flags are post-physics signals; contact detection uses the
+    clearance crossing and retains the last airborne sample for pre-impact data.
+    """
 
     ut_s: float
     situation: str
@@ -58,6 +63,7 @@ class EpisodeState:
     last_touchdown: dict[str, Any] | None = None
     touchdown_count: int = 0
     previous_sample: ContactSample | None = None
+    last_airborne_sample: ContactSample | None = None
     last_observation: Observation | None = None
     done: bool = False
     initial_part_count: int | None = None
@@ -100,6 +106,21 @@ def safe_motion(
     )
 
 
+def is_contact(sample: ContactSample) -> bool:
+    """Detect contact from clearance first, with KSP state as confirmation.
+
+    KSP's ``situation`` and leg-ground flags are updated after collision
+    resolution, so they can remain airborne through the first clearance
+    crossing. The unclamped contact-patch clearance is the leading signal.
+    """
+
+    return (
+        (sample.clearance_m is not None and sample.clearance_m <= 0.0)
+        or sample.situation in CONTACT_SITUATIONS
+        or sample.grounded_legs > 0
+    )
+
+
 def touchdown_event(
     previous: ContactSample | None, current: ContactSample
 ) -> dict[str, Any]:
@@ -120,6 +141,8 @@ def touchdown_event(
         "angular_speed_rad_s": impact.angular_speed_rad_s,
         "horizontal_error_m": current.horizontal_error_m,
         "surface_altitude_m": current.surface_altitude_m,
+        "clearance_m": current.clearance_m,
+        "preimpact_clearance_m": impact.clearance_m,
         "situation": current.situation,
         "contact_speed_m_s": current.speed_m_s,
         "contact_tilt_deg": current.tilt_deg,
@@ -133,9 +156,12 @@ def initialize_episode(
     observation: Observation,
     safety: Mapping[str, float],
 ) -> EpisodeState:
-    contact = sample.situation in CONTACT_SITUATIONS
+    contact = is_contact(sample)
     # Reset returns only an observation. Evaluate even a damaged or unsafe initial
     # frame on the first step so its terminal reward and telemetry are delivered once.
+    status = "flying"
+    if contact:
+        status = "stabilizing" if safe_motion(sample, safety) else "crash"
     return EpisodeState(
         started_ut_s=float(ut_s),
         initial_part_count=sample.part_count,
@@ -144,8 +170,9 @@ def initialize_episode(
         initial_rcs_fuel_kg=sample.rcs_fuel_kg,
         contact=contact,
         stable_time_s=0.0,
-        status="stabilizing" if contact else "flying",
+        status=status,
         previous_sample=sample,
+        last_airborne_sample=None if contact else sample,
         last_observation=observation,
     )
 
@@ -186,35 +213,44 @@ def update_episode(
     if previous is not None:
         episode.main_fuel_used_kg += max(0.0, previous.main_engine_fuel - sample.main_engine_fuel)
         episode.rcs_fuel_used_kg += max(0.0, previous.rcs_fuel_kg - sample.rcs_fuel_kg)
-    contact_now = sample.situation in CONTACT_SITUATIONS
+    contact_now = is_contact(sample)
 
     if not episode.done:
-        if episode.contact and not contact_now:
+        if episode.status == "crash":
+            episode.done = True
+        elif episode.contact and not contact_now:
             episode.contact = False
             episode.stable_time_s = 0.0
             episode.status = "flying"
         elif not episode.contact and contact_now:
-            event = touchdown_event(episode.previous_sample, sample)
+            event = touchdown_event(
+                episode.last_airborne_sample or episode.previous_sample, sample
+            )
             episode.touchdown_count += 1
             episode.last_touchdown = event
-            if episode.touchdown is None:
-                episode.touchdown = event
             episode.contact = True
             episode.stable_time_s = 0.0
-            if safe_motion(event, safety):
-                episode.status = "stabilizing"
-            else:
-                episode.status = "crash"
-                episode.done = True
-        elif episode.contact and contact_now and episode.status == "stabilizing":
-            if not safe_motion(sample, safety):
-                episode.status = "crash"
-                episode.done = True
-            else:
-                episode.stable_time_s += dt_s
-                if episode.stable_time_s + 1e-9 >= safety["stable_window_s"]:
-                    episode.status = "safe_landing"
+            if episode.touchdown is None:
+                # Touchdown limits are judged only on the first pre-impact
+                # sample. Later recontacts are recorded but their post-contact
+                # collision/suspension transients are not training targets.
+                episode.touchdown = event
+                if safe_motion(event, safety):
+                    episode.status = "stabilizing"
+                else:
+                    episode.status = "crash"
                     episode.done = True
+            else:
+                episode.status = "stabilizing"
+        elif episode.contact and contact_now and episode.status == "stabilizing":
+            # The touchdown limits are judged on the pre-impact sample. KSP's
+            # post-contact angular response is a collision/suspension transient,
+            # not an action or training target; the stable window only requires
+            # continuous contact.
+            episode.stable_time_s += dt_s
+            if episode.stable_time_s + 1e-9 >= safety["stable_window_s"]:
+                episode.status = "safe_landing"
+                episode.done = True
 
         # Record contact evidence even when damage overrides the landing result on this tick.
         damage = damage_reason(sample, episode)
@@ -238,6 +274,8 @@ def update_episode(
             episode.status = "timeout"
             episode.done = True
 
+    if not contact_now:
+        episode.last_airborne_sample = sample
     episode.previous_sample = sample
     episode.last_observation = observation
 
@@ -292,6 +330,7 @@ def episode_info(
                 "grounded_legs": sample.grounded_legs,
                 "broken_legs": sample.broken_legs,
                 "surface_altitude_m": sample.surface_altitude_m,
+                "clearance_m": sample.clearance_m,
                 "speed_m_s": sample.speed_m_s,
                 "vertical_speed_m_s": sample.vertical_speed_m_s,
                 "horizontal_speed_m_s": sample.horizontal_speed_m_s,

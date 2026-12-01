@@ -23,9 +23,9 @@ def apollo_profile(address=None):
     asset = assets["base"]["apollo"]
     if assets["selected_base"] != "apollo" or config.raw["scenario"]["craft"] != "apollo_like":
         raise ValueError("Apollo is not the selected task craft")
-    # Apply the measured adapter mapping for this run only. Keep the task contract on disk intact.
-    config.raw["action"]["rcs_semantics"] = "normalized_input"
-    config.raw["scenario"]["save_name"] = asset["save_name"]
+    if (config.raw["scenario"]["save_name"] != asset["save_name"]
+            or config.raw["action"]["rcs_semantics"] != "normalized_input"):
+        raise ValueError("The task profile must match the registered Apollo save and control convention")
     config.raw["scenario"]["required_vessel_name"] = asset["vessel_name"]
     if address is not None:
         config = replace(config, address=address)

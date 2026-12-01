@@ -861,17 +861,19 @@ class KSPEnv:
         flight = vessel.flight(frame)
         position = observation.position_m
         velocity = observation.velocity_m_s
+        tilt = self._tilt_deg(observation.attitude_quaternion)
+        surface_altitude = float(flight.surface_altitude)
         return ContactSample(
             **vars(self._integrity_sample(vessel)),
-            clearance_m=position[2],
             rcs_fuel_kg=self._rcs_fuel_kg(vessel),
             ut_s=float(ut_s),
             situation=_enum_name(vessel.situation),
-            surface_altitude_m=float(flight.surface_altitude),
+            surface_altitude_m=surface_altitude,
+            clearance_m=surface_altitude - self._contact_clearance_offset(vessel, math.radians(tilt)),
             speed_m_s=math.sqrt(sum(value * value for value in velocity)),
             vertical_speed_m_s=float(velocity[2]),
             horizontal_speed_m_s=math.hypot(velocity[0], velocity[1]),
-            tilt_deg=self._tilt_deg(observation.attitude_quaternion),
+            tilt_deg=tilt,
             angular_speed_rad_s=math.sqrt(
                 sum(value * value for value in observation.angular_velocity_rad_s)
             ),
@@ -927,13 +929,15 @@ class KSPEnv:
 
         velocity = sample["velocity_m_s"]
         position = sample["position_m"]
+        surface_altitude = float(sample["surface_altitude_m"])
+        contact_offset = float(sample.get("contact_clearance_offset_m", 0.0))
         return ContactSample(
             **{key: sample[key] for key in ("part_count", "leg_count", "grounded_legs", "broken_legs",
                                              "vessel_type", "vessel_destroyed", "rcs_fuel_kg")},
-            clearance_m=position[2],
             ut_s=float(sample["ut_s"]),
             situation=sample["situation"],
-            surface_altitude_m=float(sample["surface_altitude_m"]),
+            surface_altitude_m=surface_altitude,
+            clearance_m=surface_altitude - contact_offset,
             speed_m_s=float(sample["speed_m_s"]),
             vertical_speed_m_s=float(velocity[2]),
             horizontal_speed_m_s=math.hypot(velocity[0], velocity[1]),
@@ -1057,6 +1061,9 @@ class KSPEnv:
                 raise TickError("tick hold expired before applying action")
             action_applied = not episode.done
             if action_applied:
+                # Runtime resets can leave KSP paused. Resume at the held decision boundary.
+                if conn.krpc.paused:
+                    conn.krpc.paused = False
                 self._write_action(vessel, action)
             ut = start
             ticks = 0

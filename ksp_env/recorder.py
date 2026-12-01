@@ -122,6 +122,8 @@ class KSPRecorder:
                    reset_mode=reset.get("reset_mode", reset.get("mode")), reset_ut_s=reset.get("reset_ut_s", reset.get("ut_s")),
                    observed_initial_obs=list(ep["obs"][0]), requested_initial_state=reset.get("requested_initial_state"),
                    initial_state_check=reset.get("initial_state_check"))
+        if final_info.get("touchdown") is not None:
+            row["touchdown"] = dict(final_info["touchdown"])
         for key in ("main_fuel_used_kg", "rcs_fuel_used_kg", "total_fuel_used_kg"):
             value = float(final_info[key])
             if not math.isfinite(value) or value < 0:

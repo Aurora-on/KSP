@@ -265,13 +265,14 @@ class AdapterTests(unittest.TestCase):
         env.close()
 
     def test_reset_and_step_refuse_unresolved_configuration(self):
-        env = KSPEnv(load_config(), connection=object())
+        config = load_config()
+        config.raw["scenario"]["save_name"] = "TBD"
+        config.raw["action"]["rcs_semantics"] = "TBD"
+        env = KSPEnv(config, connection=object())
         with self.assertRaises(ConfigurationError):
             env.reset()
         with self.assertRaises(ConfigurationError):
             env.step(Action())
-        # The root config now has a defined observation frame; only the
-        # action semantics and named-descent save remain unresolved.
 
     def test_infrastructure_errors_are_separate(self):
         for error in (KSPConnectionError, ResetError, TickError, VesselError):
@@ -693,6 +694,13 @@ class StepSequencingTests(unittest.TestCase):
                 self.assertEqual(old.control.throttle, 0.0)
                 if replacement is not None:
                     self.assertEqual(replacement.control.throttle, 0.23)
+
+    def test_step_resumes_a_paused_game_at_the_held_tick(self):
+        env, connection = self.make_env(nominal=True)
+        connection.krpc.paused = True
+        result = env.step(Action())
+        self.assertFalse(connection.krpc.paused)
+        self.assertEqual(result.info["physics_ticks"], 5)
 
     def test_control_session_keeps_shared_boundary_between_policy_actions(self):
         env, connection = self.make_env(nominal=True)

@@ -1,9 +1,10 @@
 # Mun landing task contract.
 # Qualitative decisions follow KSP_World_Model_Proposal_final.pptx
-# (reviewed 2026-11-17). Numeric choices marked "TBD" are deliberately
-# unset; this is not a runnable or validated environment yet.
+# (reviewed 2026-11-17). Remaining numeric choices marked "TBD" are
+# deliberately unset; this is not a task-validated environment yet.
 # 2026-11-25 team decision: see docs/nominal-task-decisions.md.
-status = "nominal_task_numbers_frozen_target_and_frame_recorded_craft_apollo_like_selected"
+# 2026-12-01 task profile: Apollo-like base and normalized RCS input.
+status = "apollo_like_task_profile_frozen_reset_pending"
 task = "powered_descent"
 target_body = "Mun"
 initial_state_ready = false
@@ -22,8 +23,8 @@ game_version = "1.12.5"
 # Nominal condition. Physical OOD variants are listed under [evaluation].
 site = "flat"
 gravity = "fixed_nominal"
-craft = "apollo_like"  # final craft selected 2026-12-01; parameters still TBD
-save_name = "TBD"  # named descent save; required by reset
+craft = "apollo_like"  # final craft selected 2026-12-01
+save_name = "Mun landing-apollo-candidate-140p5-100m-legs"  # Apollo-like base asset
 randomize_initial = ["position", "velocity", "attitude", "angular_velocity"]
 # Local vertical clearance at reset, uniformly distributed.
 descent_altitude_m = [80.0, 120.0]
@@ -54,7 +55,7 @@ diagnostic_only_fields = ["mass", "inertia_tensor"]
 
 [action]
 fields = ["rcs_pitch", "rcs_yaw", "rcs_roll", "main_engine_throttle"]
-rcs_semantics = "TBD"  # torque command vs normalized input
+rcs_semantics = "normalized_input"  # measured kRPC pitch/yaw/roll input convention
 throttle_range = [0.0, 1.0]
 autopilot_inner_loop = false
 
@@ -122,10 +123,10 @@ rq2_identical_ksp_dataset = true
 # Still implementation recommendations unless a later decision record says otherwise.
 dynamics = "rigid_body_6dof"
 # Core adapter follows Gymnasium semantics but does not require the gymnasium
-# package; a thin gym.Env wrapper is deferred until reward and spaces are fixed.
+# package. KSPGymEnv is the thin Gymnasium view. Recording enables the versioned reward.
 step_api = "gymnasium_compatible_core"
 time_source = "simulation_ut"
 # KSP reset is best-effort; the observed state is authoritative. Exact
 # reproduction of the requested state is not required; acceptance is
 # envelope-based and remains unvalidated.
-reset_strategy = "named_snapshot_and_readback"
+reset_strategy = "runtime_initial_state_and_fixed_bank"

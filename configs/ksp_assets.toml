@@ -14,6 +14,24 @@ target_frame = "candidate_equatorial_140p5"
 control_hz = 10.0
 selected_base = "apollo"  # final craft selected 2026-12-01
 
+[reset_pilot]
+# Small runtime bank used to validate the observed-state envelope before the
+# full fixed-test bank is generated.
+seed = 33
+count = 5
+runtime_states = true
+fixed_bank_generated = false
+
+[low_altitude_test]
+# Local, generated from the Apollo base by a scripted descent and saved through
+# SpaceCenter.save. The loaded state is authoritative; the save file is not
+# committed. This is a fixed near-surface test fixture, not a training start.
+save_name = "Mun landing-apollo-low-20m-probe"
+requested_save_clearance_m = 19.82
+observed_after_load_clearance_m = 10.72
+observed_after_load_velocity_m_s = [0.0184, 0.0168, -5.14]
+observed_after_load_main_engine_fuel_kg = 1660.80
+
 [base.two_stage]
 vessel_name = "两级着陆器"
 save_name = "Mun landing-candidate-140p5-100m-legs"

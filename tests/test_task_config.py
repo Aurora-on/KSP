@@ -56,8 +56,16 @@ class TaskConfigTests(unittest.TestCase):
         self.assertEqual(set(observation["diagnostic_only_fields"]), {"mass", "inertia_tensor"})
         self.assertTrue(set(observation["fields"]).isdisjoint(observation["diagnostic_only_fields"]))
 
-    def test_unresolved_numbers_remain_explicitly_tbd(self):
-        self.assertEqual(self.config["scenario"]["save_name"], "TBD")
+    def test_task_profile_is_frozen_but_remaining_numbers_stay_tbd(self):
+        self.assertEqual(
+            self.config["scenario"]["save_name"],
+            "Mun landing-apollo-candidate-140p5-100m-legs",
+        )
+        self.assertEqual(self.config["action"]["rcs_semantics"], "normalized_input")
+        self.assertEqual(
+            self.config["implementation"]["reset_strategy"],
+            "runtime_initial_state_and_fixed_bank",
+        )
         self.assertEqual(self.config["evaluation"]["ood_ranges"], "TBD")
         self.assertEqual(self.config["observation"]["normalization"], "TBD")
         self.assertEqual(self.config["observation"]["target_frame"], "east_north_up")

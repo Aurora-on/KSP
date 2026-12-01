@@ -28,19 +28,54 @@ task contract, decision log or validation record. Follow the
   start with effective zero angular velocity; this is a documented KSP-specific
   behavior, not a match to the S3 angular-velocity distribution.
 - Observations now use right-handed ENU, contact-patch clearance and the
-  configured KSP body reflection; runtime reset remains best-effort and
-  unvalidated.
-- The Apollo training and deployment workflow exports a calibrated policy and reads it back through the 10 Hz KSP runner. A complete CPU smoke run and fake-transport recording are documented in [validation.md](validation.md).
-- Both vector interfaces share the held decision boundary. The adapter can calculate the versioned landing reward, and recorded flights enable it automatically.
+  configured KSP body reflection; runtime reset remains best-effort.
+- The nominal KSP task profile is frozen to the Apollo-like base and
+  `normalized_input` RCS semantics. A seed-33, five-state runtime reset pilot
+  accepted 5/5 observed states after 2–3 best-effort attempts; the full fixed
+  bank and readiness flags remain open.
+- The Gymnasium wrapper and vector runner share the held control boundary.
+  Recorded episodes compute the versioned reward, log both propellants, and
+  separate infrastructure failures from physical outcomes.
+- A task-profile zero-action episode and an external ScriptedController
+  episode each held `0.1 s` UT and five physics ticks per step. The zero-action
+  run crashed at high speed. Scripted runs from the Apollo base and a fixed
+  low-altitude snapshot both reached `safe_landing`; the touchdown limits are
+  now applied to the first pre-impact sample. Post-contact transients and
+  recontacts are recorded but do not reclassify that touchdown.
+- `scripts/probe_task_acceptance.py` now runs scripted episodes from sampled
+  runtime initial states. A seed-33, five-state smoke run reached `5/5`
+  `safe_landing` and `5/5` safe-in-target, using two or three reset attempts per
+  state. This is an adapter smoke run, not the final fixed bank or training
+  split.
+- `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
+  observed state. Initial runs found RCS startup/quantization and a consistent
+  one-tick main-engine command delay; free-fall contact status agrees. The
+  detector now uses the unclamped clearance crossing and retains the last
+  airborne sample, which removed the observed `3 m/s` post-impact touchdown
+  events. Scripted safe landing is now verified from the base and a fixed low
+  snapshot. The local runner accepts an exported Apollo policy. Its offline
+  training, execution and replay checks are in [validation.md](validation.md).
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 
 ## Open blockers
 
-- Restore the selected Apollo descent save or rebuild and measure a candidate on the flight host. The simulator has a calibrated Apollo configuration. Contact, damage detection and the assumed RCS lever arm still need in-game verification. [Base recovery](apollo-base-recovery.md)
-- Reset acceptance under the declared initial-state envelope, plus a fixed
-  held-out bank; exact requested-state reproduction is not required.
-- KSP task-level safe landing under the frozen contract.
+- Local game execution requires the team’s Apollo save or a measured rebuilt candidate. [Base recovery](apollo-base-recovery.md)
+
+- Final Apollo-like KSP craft/contact calibration: leg offset, damage
+  semantics and repeatable craft/hash verification. The simulator parameters
+  are recorded in `simulator/configs/apollo.json`.
+- Action-axis convention is measured; per-craft actuator gains and throttle
+  delay remain calibration data.
+- Full reset acceptance under the declared initial-state envelope, plus a fixed
+  held-out bank; the five-state pilot is not the final bank. Low-altitude
+  `Debug.set_position` on Apollo (5–20 m) currently yields a zero-mass vessel;
+  kRPC 0.7.0 implements it via game orbit teleport and upstream has no
+  low-altitude regression test.
+- KSP 10 Hz terminal plumbing and scripted safe landing are verified from the
+  base, a fixed low snapshot and a five-state runtime smoke sample. The full
+  runtime/fixed acceptance bank, damage semantics and policy transfer remain
+  open.
 
 Work items and dependencies: [todo.md](todo.md)  
 Development order: [roadmap.md](roadmap.md)

@@ -1,11 +1,10 @@
 # KSP environment adapter
 
-Status: importable adapter with a fixed control interval, provisional contact
-detection and a debug snapshot builder. Connection, config loading, read-only
-diagnostics, observation, reset, stepping and snapshot creation are implemented.
-Task-level save and actuator calibration remain `TBD` in
-[`task-spec.md`](task-spec.md) and [`configs/mun_landing.toml`](../configs/mun_landing.toml). The target coordinate, right-handed ENU frame and contact-patch clearance convention are recorded.
-No Mun landing has been validated.
+The Apollo profile specifies the descent save, the right-handed ENU frame,
+contact-patch clearance and normalized control inputs. The controlled episode
+runs at 10 Hz of game time. The adapter team's five-start scripted smoke run
+and the remaining acceptance conditions are recorded in [validation.md](validation.md)
+and [status.md](status.md).
 
 The adapter lives in `ksp_env/`; [`scripts/`](../scripts) keeps operational
 diagnostics (`doctor.py`, `telemetry.py`, `check_environment.py`). The package
@@ -54,6 +53,7 @@ The adapter must reuse kRPC instead of reimplementing its transport or math.
 | Physics-tick stepping | `KRPC.hold_tick/next_tick/release_tick` |
 | Debug snapshot setup | `Debug.set_position/set_velocity/set_direction/set_angular_velocity/fill_all_resources` |
 | Landing state | `Vessel.situation` (`landed`, `splashed`, …), `Flight.surface_altitude` |
+| Leg contact | `Leg.is_grounded` and `Leg.state` (kRPC 0.7.0; no `ContactPosition`/`Load`) |
 | Scenario/OOD helpers | `Debug.gravity_multiplier`, `Debug.set_*`, `Engine.thrust_limit` |
 
 `AutoPilot` is deliberately not used: it would hide an inner-loop controller
@@ -68,9 +68,17 @@ Two non-task profiles exercise the live adapter:
 - `configs/ksp_mun_test.toml`: Mun orbit save file `Mun landing 1`, target at
   the candidate equatorial point recorded in the config.
 
-Both are explicitly marked `status = "adapter_test_only"` and keep
-the readiness flags are owned by the config. Do not report results from these
-profiles as Mun task results. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the target coordinate is in the normative config.
+Both are explicitly marked `status = "adapter_test_only"` and keep the
+readiness flags owned by the task config. Do not report results from these
+profiles as Mun task results.
+
+The nominal task profile now points at the Apollo-like base
+`Mun landing-apollo-candidate-140p5-100m-legs` with
+`[action].rcs_semantics = "normalized_input"`. Its reset policy uses runtime
+`Debug` states for the training distribution and a fixed snapshot bank for
+repeatable evaluation; the fixed bank has not yet been generated. A task-profile
+reset plus one zero-action `0.1 s` step was exercised live with five physics
+ticks. This is still a mechanical check, not a task landing. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the target coordinate is in the normative config.
 
 The adapter reads kRPC's native surface frame (`x=up, y=north, z=east`) and
 reflects it to the simulator's right-handed ENU target frame
@@ -132,6 +140,69 @@ gains were about `0.79/0.61/0.50` rad/s² (Apollo-like) and
 The script writes a compact `summary` with the detected task axis, gain,
 mass flow and throttle delay. These values are candidate measurements; the
 final craft and control configuration still need confirmation.
+
+## Simulator/KSP parity probe
+
+`scripts/probe_parity.py` compares the source simulator with the live adapter
+from the same observed start state. It is read-only by default;
+`--execute` loads the named base save, advances one zero-action warm-up tick,
+runs matched RCS and main-engine cases, and then reloads the base and pauses.
+
+```sh
+.venv/bin/python scripts/probe_parity.py --execute \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
+  --output reports/apollo-parity.json
+```
+
+The script overrides the adapter-test profile's `task` to `powered_descent`
+so each case uses the simulator's `0.1 s` control interval; it does not edit
+the repository configuration. Each case records the final 14-wide error, a
+per-tick KSP/simulator trace, the dominant angular-response ratio, the first
+nonzero response tick, and the engine fuel/vertical-velocity ratios. A
+`0.5 s` RCS rollout is included because a single `0.1 s` KSP step is dominated
+by control startup and tick quantization.
+
+This is an adapter parity measurement, not a task landing result. It starts
+both sides from the observed KSP state and does not attempt exact KSP reset
+reproduction. The latest measurements and variability are recorded in
+[`validation.md`](validation.md).
+
+`--case contact` runs a separate free-fall contact check from the base save:
+both KSP and `LanderEnv` use zero throttle until each reports a terminal
+contact outcome, then the probe compares terminal status, step, elapsed time,
+landing error and touchdown speed. This intentionally crashes the base craft;
+the base is reloaded and paused afterwards. It exercises contact semantics,
+not a safe landing.
+
+The raw 0.02 s trace shows that `Vessel.situation` and `Leg.is_grounded` are
+post-physics KSP signals: they can remain airborne through the first clearance
+crossing and switch after the collision has reversed the velocity. kRPC 0.7.0
+passes those KSP values through directly, so the lag is not a transport cache.
+The 14-wide observation still clamps contact-patch clearance to zero, but the
+episode detector now retains the unclamped
+`Flight.surface_altitude - contact_offset` value, triggers on its first
+non-positive sample, and records the last airborne sample as the pre-impact
+state. Situation and leg grounding are confirmation, not the primary trigger.
+
+## Task-profile episode probe
+
+`scripts/probe_task_episode.py` runs the frozen task profile end to end without
+simulator physics. It records reset metadata, every 10 Hz step's measured UT
+delta and tick count, clearance, fuel, status and terminal flags. `--execute`
+is required; `--policy zero` is the mechanical baseline and `--policy scripted`
+uses the simulator's external `ScriptedController` as a test policy, not an
+autopilot inside the environment.
+
+```sh
+.venv/bin/python scripts/probe_task_episode.py --execute   --policy zero --output reports/task-episode-zero.json
+.venv/bin/python scripts/probe_task_episode.py --execute   --policy scripted --output reports/task-episode-scripted.json
+  # Fixed low-altitude fixture:
+  .venv/bin/python scripts/probe_task_episode.py --execute   --base-save "Mun landing-apollo-low-20m-probe"   --restore-save "Mun landing-apollo-candidate-140p5-100m-legs"   --policy scripted --output reports/task-episode-low-snapshot.json
+```
+
+The script reloads the Apollo base and leaves the game paused after each run.
+It is an adapter mechanics test, not a safe-landing or training result. The
+latest timing and outcomes are in [`validation.md`](validation.md).
 
 ## Candidate-scene measurement
 
@@ -345,6 +416,10 @@ Each successful hold supplies timing data in `StepResult.info`.
 | `physics_ticks`, `control_interval_s` | Count of completed `next_tick()` calls and the requested task interval in seconds. Single-tick probes have `control_interval_s=None`. |
 | `tick_samples` | A sample at the start and after each observed tick, including in single-tick probes. Each carries `ut_s`, vessel `situation`, `part_count`, the counts `leg_count`, `grounded_legs`, `broken_legs`, `position_m`, `surface_altitude_m`, `velocity_m_s`, `attitude_quaternion`, `angular_velocity_rad_s`, `speed_m_s` and `angular_speed_rad_s`. Position and velocity use the right-handed ENU target frame. Attitude and angular velocity are expressed in the task body frame after the surface/body reflections. |
 
+The episode detector uses `surface_altitude_m - contact_clearance_offset_m`
+from the raw samples; `position_m[2]` in the 14-wide observation remains
+clamped at zero and must not be used as the contact-crossing signal.
+
 Leg contact, leg damage and changes in part count provide raw evidence for
 calibrating touchdown and integrity checks. Altitude, velocity and attitude
 samples preserve the motion at each physics tick so the evaluator
@@ -379,28 +454,42 @@ action applied and releases the tick at the end of the interval. Game time can
 then advance before the next call. Record that gap separately when inspecting
 standalone traces.
 
-The adapter also keeps provisional episode state. It evaluates contact from
-`Vessel.situation` (`landed` or `splashed`) using the per-tick samples, records
-the first touchdown with the last airborne speed, tilt and angular speed, and
-accumulates the stable window while contact continues. `crash`, `safe_landing`
-and `fuel_exhausted` set `terminated`; `timeout` and `out_of_bounds` set `truncated`. A broken leg, loss of a part or leg, or breakup into debris records a crash and its damage reason. Damage, touchdown and stability take precedence over a boundary exit, followed by airborne fuel exhaustion and timeout. Reward is optional. Calling `step()` after a terminal or truncated episode raises
-`EpisodeDoneError` until `reset()` is called. This is provisional mechanical
-evaluation, not task-level landing validation.
+The detector uses the first crossing of unclamped contact-patch clearance
+and checks vessel situation and grounded legs. First touchdown keeps the last
+airborne speed, tilt and angular speed. Later recontacts are logged. The
+stability counter requires continuous contact. Structural damage, including
+broken legs, part loss and breakup into debris, takes precedence over success.
+A boundary exit is checked before airborne fuel exhaustion and timeout.
 
+`crash`, `safe_landing` and `fuel_exhausted` terminate the episode.
+`timeout` and `out_of_bounds` truncate it. Reward can be enabled per
+environment. Further steps raise `EpisodeDoneError` until the next reset.
 
 ### Reset
 
 `reset(save_name=...)` loads a named save, waits for `game_state_loads` to
 advance, requires the Flight scene, and returns `(Observation, ResetInfo)`.
-No save name has been chosen yet, so it must be supplied explicitly.
-Loading does not depend on `SpaceCenter.can_save`; that flag only describes
-whether the current game state can be saved. Low-altitude saves remain
-loadable even when `can_save` is false.
+The nominal task profile records the Apollo-like save; callers may still pass a
+save explicitly for adapter tests. Loading does not depend on
+`SpaceCenter.can_save`; that flag only describes whether the current game state
+can be saved. Low-altitude saves remain loadable even when `can_save` is false.
+
+A runtime `initial_state` reset leaves the game paused after the Debug writes.
+The next `step` resumes physics only after the tick is held, so the first
+action starts at the reset boundary. Calling `next_tick()` on a paused game
+returns a zero UT delta and raises `TickError`.
 
 ### Debug snapshot creation
 
 `create_initial_save(...)` creates a named low-altitude save with a debug-set
-state:
+state. The kRPC 0.7.0 `Debug.set_position` implementation goes through the
+game's state-vector orbit teleport. A direct call at `20 m` above the Apollo
+target destroyed the vessel's parts (mass became `0 kg`, resources empty),
+while the `80–120 m` runtime reset path worked. Upstream documentation does not
+state a low-altitude restriction and its Debug tests cover `set_position` only
+from a `100 km` orbit. Treat low-altitude Debug injection as untested and
+unsupported until the boundary is characterized; prefer a saved descent
+snapshot or the normal base descent for near-surface tests.
 
 ```python
 from ksp_env import KSPEnv
