@@ -13,7 +13,7 @@ import math
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Mapping
@@ -51,6 +51,10 @@ from .frames import (
     transform_body_angular_velocity,
     transform_target_vector,
 )
+from .episode import (
+    ContactSample, EpisodeState, VesselIntegrity, damage_reason, episode_info, initialize_episode,
+    record_damage, tilt_deg, update_episode,
+)
 from .geometry import Vector3, quaternion_conjugate, rotate_vector
 from .initial_states import InitialState, InitialStateEnvelope
 from .reward import RewardWeights, compute_ksp_reward
@@ -59,37 +63,11 @@ if TYPE_CHECKING:  # pragma: no cover - imported lazily at runtime
     import krpc
 
 
-CONTACT_SITUATIONS = frozenset({"landed", "splashed"})
 
 
 def _enum_name(value: object) -> str:
     name = getattr(value, "name", None)
     return str(name) if name is not None else str(value)
-
-
-@dataclass
-class _EpisodeState:
-    """Mutable per-episode contact and timing state."""
-
-    started_ut_s: float
-    elapsed_s: float = 0.0
-    contact: bool = False
-    stable_time_s: float = 0.0
-    status: str = "flying"
-    touchdown: dict[str, Any] | None = None
-    last_touchdown: dict[str, Any] | None = None
-    touchdown_count: int = 0
-    previous_sample: dict[str, Any] | None = None
-    last_observation: Observation | None = None
-    done: bool = False
-    initial_part_count: int | None = None
-    initial_leg_count: int | None = None
-    initial_main_fuel_kg: float | None = None
-    initial_rcs_fuel_kg: float | None = None
-    main_fuel_used_kg: float = 0.0
-    rcs_fuel_used_kg: float = 0.0
-    damage_detected: bool = False
-    damage_reason: str | None = None
 
 
 class KSPEnv:
@@ -120,7 +98,7 @@ class KSPEnv:
         self._session_active = False
         self._session_ut: float | None = None
         self._session_vessel: Any | None = None
-        self._episode: _EpisodeState | None = None
+        self._episode: EpisodeState | None = None
         self._pending_start: tuple[Any, InitialState | None] | None = None
         self.last_initial_state_check: dict[str, Any] | None = None
         self.last_reset_save_name: str | None = None
@@ -861,21 +839,21 @@ class KSPEnv:
         horizon = self._episode_horizon_s()
         for telemetry, obs, dt in ((episode.previous_sample, episode.last_observation, 0.0),
                                    (sample, observation, elapsed)):
-            self._update_episode(episode, telemetry, obs, dt, safety, horizon)
+            update_episode(episode, telemetry, obs, dt, safety, horizon)
             if episode.done or episode.contact != previous_contact:
                 reason = episode.damage_reason or (episode.status if episode.done else "contact changed")
                 raise ResetError(f"physical event before the first decision: {reason}")
         self.last_initial_state_check = self._check_initial_envelope(
             observation, requested, required=require_initial_envelope
         )
-        self._episode = self._initialize_episode(ut, sample, observation)
+        self._episode = initialize_episode(ut, sample, observation, safety)
         return observation, ut, self._episode.contact
 
     def step_tick(self, action: Action) -> StepResult:
         """Advance a single measured physics tick for adapter diagnostics."""
         return self._step(action, grouped=False)
 
-    def _contact_sample(self, observation: Observation, ut_s: float) -> dict[str, Any]:
+    def _contact_sample(self, observation: Observation, ut_s: float) -> ContactSample:
         """Read the contact-relevant telemetry for one observation."""
 
         vessel = self._require_flight()
@@ -883,268 +861,46 @@ class KSPEnv:
         flight = vessel.flight(frame)
         position = observation.position_m
         velocity = observation.velocity_m_s
-        return {
-            **self._integrity_sample(vessel),
-            "clearance_m": position[2],
-            "rcs_fuel_kg": self._rcs_fuel_kg(vessel),
-            "ut_s": float(ut_s),
-            "situation": _enum_name(vessel.situation),
-            "surface_altitude_m": float(flight.surface_altitude),
-            "speed_m_s": math.sqrt(sum(value * value for value in velocity)),
-            "vertical_speed_m_s": float(velocity[2]),
-            "horizontal_speed_m_s": math.hypot(velocity[0], velocity[1]),
-            "tilt_deg": self._tilt_deg(observation.attitude_quaternion),
-            "angular_speed_rad_s": math.sqrt(
+        return ContactSample(
+            **vars(self._integrity_sample(vessel)),
+            clearance_m=position[2],
+            rcs_fuel_kg=self._rcs_fuel_kg(vessel),
+            ut_s=float(ut_s),
+            situation=_enum_name(vessel.situation),
+            surface_altitude_m=float(flight.surface_altitude),
+            speed_m_s=math.sqrt(sum(value * value for value in velocity)),
+            vertical_speed_m_s=float(velocity[2]),
+            horizontal_speed_m_s=math.hypot(velocity[0], velocity[1]),
+            tilt_deg=self._tilt_deg(observation.attitude_quaternion),
+            angular_speed_rad_s=math.sqrt(
                 sum(value * value for value in observation.angular_velocity_rad_s)
             ),
-            "horizontal_error_m": math.hypot(position[0], position[1]),
-            "main_engine_fuel": observation.main_engine_fuel,
-        }
+            horizontal_error_m=math.hypot(position[0], position[1]),
+            main_engine_fuel=observation.main_engine_fuel,
+        )
 
     @staticmethod
-    def _integrity_sample(vessel: Any) -> dict[str, Any]:
+    def _integrity_sample(vessel: Any) -> VesselIntegrity:
         parts = vessel.parts
         legs = parts.legs
-        return {
-            "part_count": len(parts.all),
-            "leg_count": len(legs),
-            "grounded_legs": sum(leg.is_grounded for leg in legs),
-            "broken_legs": sum(_enum_name(leg.state) == "broken" for leg in legs),
-            "vessel_type": _enum_name(getattr(vessel, "type", "")),
-            "vessel_destroyed": bool(getattr(vessel, "vessel_destroyed", False)),
-        }
-
-    @staticmethod
-    def _damage_reason(sample: Mapping[str, Any], episode: _EpisodeState | None) -> str | None:
-        if sample["vessel_destroyed"]:
-            return "vessel_destroyed"
-        if sample["vessel_type"] == "debris":
-            return "debris"
-        if sample["broken_legs"]:
-            return "broken_legs"
-        if episode is not None:
-            if episode.initial_part_count is not None and sample["part_count"] < episode.initial_part_count:
-                return "part_loss"
-            if episode.initial_leg_count is not None and sample["leg_count"] < episode.initial_leg_count:
-                return "leg_loss"
-        return None
-
-    @staticmethod
-    def _tilt_deg(quaternion: tuple[float, float, float, float]) -> float:
-        """Return the angle between body +z and target-frame +z in degrees."""
-
-        x, y, z, w = quaternion
-        norm = math.sqrt(x * x + y * y + z * z + w * w)
-        if norm == 0.0:
-            raise ValueError("attitude quaternion must not be zero")
-        x, y, z, w = x / norm, y / norm, z / norm, w / norm
-        body_z_in_frame = 1.0 - 2.0 * (x * x + y * y)
-        return math.degrees(math.acos(max(-1.0, min(1.0, body_z_in_frame))))
-
-    @staticmethod
-    def _safe_motion(sample: Mapping[str, Any], safety: Mapping[str, float]) -> bool:
-        return (
-            sample["speed_m_s"] <= safety["max_touchdown_speed_m_s"] + 1e-9
-            and sample["tilt_deg"] <= safety["max_touchdown_tilt_deg"] + 1e-9
-            and sample["angular_speed_rad_s"]
-            <= math.radians(safety["max_touchdown_angular_velocity_deg_s"]) + 1e-9
+        return VesselIntegrity(
+            part_count=len(parts.all),
+            leg_count=len(legs),
+            grounded_legs=sum(leg.is_grounded for leg in legs),
+            broken_legs=sum(_enum_name(leg.state) == "broken" for leg in legs),
+            vessel_type=_enum_name(getattr(vessel, "type", "")),
+            vessel_destroyed=bool(getattr(vessel, "vessel_destroyed", False)),
         )
 
-    @staticmethod
-    def _touchdown_event(
-        previous: Mapping[str, Any] | None, current: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        impact = (
-            previous
-            if previous is not None
-            and previous["situation"] not in CONTACT_SITUATIONS
-            else current
-        )
-        return {
-            "ut_s": current["ut_s"],
-            "preimpact_ut_s": impact["ut_s"],
-            "contact_ut_s": current["ut_s"],
-            "speed_m_s": impact["speed_m_s"],
-            "vertical_speed_m_s": impact["vertical_speed_m_s"],
-            "horizontal_speed_m_s": impact["horizontal_speed_m_s"],
-            "tilt_deg": impact["tilt_deg"],
-            "angular_speed_rad_s": impact["angular_speed_rad_s"],
-            "horizontal_error_m": current["horizontal_error_m"],
-            "surface_altitude_m": current["surface_altitude_m"],
-            "situation": current["situation"],
-            "contact_speed_m_s": current["speed_m_s"],
-            "contact_tilt_deg": current["tilt_deg"],
-            "contact_angular_speed_rad_s": current["angular_speed_rad_s"],
-        }
+    _tilt_deg = staticmethod(tilt_deg)
 
-    def _initialize_episode(
-        self,
-        ut_s: float,
-        sample: Mapping[str, Any],
-        observation: Observation,
-    ) -> _EpisodeState:
-        contact = sample["situation"] in CONTACT_SITUATIONS
-        return _EpisodeState(
-            started_ut_s=float(ut_s),
-            initial_part_count=sample["part_count"],
-            initial_leg_count=sample["leg_count"],
-            initial_main_fuel_kg=sample["main_engine_fuel"],
-            initial_rcs_fuel_kg=sample["rcs_fuel_kg"],
-            contact=contact,
-            stable_time_s=0.0,
-            status="stabilizing" if contact else "flying",
-            previous_sample=dict(sample),
-            last_observation=observation,
-        )
-
-    def _update_episode(
-        self,
-        episode: _EpisodeState,
-        sample: Mapping[str, Any],
-        observation: Observation,
-        dt_s: float,
-        safety: Mapping[str, float],
-        horizon_s: float,
-    ) -> None:
-        episode.elapsed_s += dt_s
-        contact_now = sample["situation"] in CONTACT_SITUATIONS
-
-        previous = episode.previous_sample
-        episode.main_fuel_used_kg += max(0., previous["main_engine_fuel"] - sample["main_engine_fuel"])
-        episode.rcs_fuel_used_kg += max(0., previous["rcs_fuel_kg"] - sample["rcs_fuel_kg"])
-
-        if not episode.done:
-            if episode.contact and not contact_now:
-                episode.contact = False
-                episode.stable_time_s = 0.0
-                episode.status = "flying"
-            elif not episode.contact and contact_now:
-                event = self._touchdown_event(episode.previous_sample, sample)
-                episode.touchdown_count += 1
-                episode.last_touchdown = event
-                if episode.touchdown is None:
-                    episode.touchdown = event
-                episode.contact = True
-                episode.stable_time_s = 0.0
-                if self._safe_motion(event, safety):
-                    episode.status = "stabilizing"
-                else:
-                    episode.status = "crash"
-                    episode.done = True
-            elif episode.contact and contact_now and episode.status == "stabilizing":
-                if not self._safe_motion(sample, safety):
-                    episode.status = "crash"
-                    episode.done = True
-                else:
-                    episode.stable_time_s += dt_s
-                    if episode.stable_time_s + 1e-9 >= safety["stable_window_s"]:
-                        episode.status = "safe_landing"
-                        episode.done = True
-
-            # Preserve simultaneous contact evidence while damage takes precedence over safety.
-            reason = self._damage_reason(sample, episode)
-            if reason:
-                episode.damage_detected = episode.done = True
-                episode.status = "crash"
-                episode.damage_reason = reason
-
-            if not episode.done and (sample["horizontal_error_m"] > safety["max_horizontal_distance"]
-                                     or sample["clearance_m"] > safety["max_altitude"]):
-                episode.status = "out_of_bounds"
-                episode.done = True
-
-            if not episode.done and not episode.contact:
-                if sample["main_engine_fuel"] <= 1e-6:
-                    episode.status = "fuel_exhausted"
-                    episode.done = True
-                else:
-                    episode.status = "flying"
-
-            if not episode.done and episode.elapsed_s + 1e-9 >= horizon_s:
-                episode.status = "timeout"
-                episode.done = True
-
-        episode.previous_sample = dict(sample)
-        episode.last_observation = observation
-
-    def _episode_info(
-        self,
-        episode: _EpisodeState,
-        sample: Mapping[str, Any] | None,
-        ut_start: float | None,
-        ut_end: float | None,
-        physics_ticks: int,
-        control_interval_s: float | None,
-        control_hz: float | None,
-        safety: Mapping[str, float],
-        *,
-        vessel_destroyed: bool = False,
-        observation_stale: bool = False,
-    ) -> dict[str, Any]:
-        sample = sample if sample is not None else episode.previous_sample
-        info: dict[str, Any] = {
-            "control_hz": control_hz,
-            "control_interval_s": control_interval_s,
-            "ut_start_s": ut_start,
-            "ut_end_s": ut_end,
-            "ut_delta_s": None if ut_start is None or ut_end is None else ut_end - ut_start,
-            "dt_s": None if ut_start is None or ut_end is None else ut_end - ut_start,
-            "physics_ticks": physics_ticks,
-            "episode_evaluated": True,
-            "episode_started_ut_s": episode.started_ut_s,
-            "episode_time_s": episode.elapsed_s,
-            "status": episode.status,
-            "contact": episode.contact,
-            "stable_time_s": episode.stable_time_s,
-            "touchdown_count": episode.touchdown_count,
-            "vessel_destroyed": vessel_destroyed,
-            "observation_stale": observation_stale,
-            "reward_defined": False,
-        }
-        info.update(
-            damage_detected=episode.damage_detected, damage_reason=episode.damage_reason,
-            is_success=episode.status == "safe_landing",
-            main_fuel_used_kg=episode.main_fuel_used_kg, rcs_fuel_used_kg=episode.rcs_fuel_used_kg,
-            total_fuel_used_kg=episode.main_fuel_used_kg + episode.rcs_fuel_used_kg,
-            step_main_fuel_used_kg=0.0, step_rcs_fuel_used_kg=0.0,
-        )
-        if sample is not None:
-            info.update(
-                {
-                    "situation": sample["situation"],
-                    "part_count": sample["part_count"],
-                    "leg_count": sample["leg_count"],
-                    "grounded_legs": sample["grounded_legs"],
-                    "broken_legs": sample["broken_legs"],
-                    "surface_altitude_m": sample["surface_altitude_m"],
-                    "speed_m_s": sample["speed_m_s"],
-                    "vertical_speed_m_s": sample["vertical_speed_m_s"],
-                    "horizontal_speed_m_s": sample["horizontal_speed_m_s"],
-                    "horizontal_error_m": sample["horizontal_error_m"],
-                    "tilt_deg": sample["tilt_deg"],
-                    "angular_speed_rad_s": sample["angular_speed_rad_s"],
-                    "main_engine_fuel": sample["main_engine_fuel"],
-                }
-            )
-        if episode.touchdown is not None:
-            info["touchdown"] = dict(episode.touchdown)
-        error = (episode.touchdown["horizontal_error_m"] if episode.touchdown else
-                 info.get("horizontal_error_m"))
-        info["landing_error_m"] = error
-        info["in_target"] = error is not None and error <= safety["target_radius_m"]
-        info["safe_in_target"] = info["is_success"] and info["in_target"]
-        if episode.last_touchdown is not None:
-            info["last_touchdown"] = dict(episode.last_touchdown)
-        return info
-
-
-    def _tick_sample(self, conn: Any, vessel: Any, ut: float, episode: _EpisodeState | None) -> dict[str, Any]:
+    def _tick_sample(self, conn: Any, vessel: Any, ut: float, episode: EpisodeState | None) -> dict[str, Any]:
         integrity = self._integrity_sample(vessel)
         kinematics = self._kinematics(vessel)
         fuel_kg = self._resource_mass_kg(vessel, self._main_engine_fuel_resources(),
-                                         allow_missing=self._damage_reason(integrity, episode) is not None)
+                                         allow_missing=damage_reason(integrity, episode) is not None)
         sample = {
-            **integrity,
+            **vars(integrity),
             "ut_s": ut,
             "situation": _enum_name(vessel.situation),
             "rcs_fuel_kg": self._rcs_fuel_kg(vessel),
@@ -1166,26 +922,26 @@ class KSPEnv:
 
     def _tick_contact_sample(
         self, sample: Mapping[str, Any]
-    ) -> dict[str, Any]:
+    ) -> ContactSample:
         """Convert one raw tick sample into contact-evaluation telemetry."""
 
         velocity = sample["velocity_m_s"]
         position = sample["position_m"]
-        return {
+        return ContactSample(
             **{key: sample[key] for key in ("part_count", "leg_count", "grounded_legs", "broken_legs",
                                              "vessel_type", "vessel_destroyed", "rcs_fuel_kg")},
-            "clearance_m": position[2],
-            "ut_s": float(sample["ut_s"]),
-            "situation": sample["situation"],
-            "surface_altitude_m": float(sample["surface_altitude_m"]),
-            "speed_m_s": float(sample["speed_m_s"]),
-            "vertical_speed_m_s": float(velocity[2]),
-            "horizontal_speed_m_s": math.hypot(velocity[0], velocity[1]),
-            "tilt_deg": self._tilt_deg(sample["attitude_quaternion"]),
-            "angular_speed_rad_s": float(sample["angular_speed_rad_s"]),
-            "horizontal_error_m": math.hypot(position[0], position[1]),
-            "main_engine_fuel": sample["main_engine_fuel"],
-        }
+            clearance_m=position[2],
+            ut_s=float(sample["ut_s"]),
+            situation=sample["situation"],
+            surface_altitude_m=float(sample["surface_altitude_m"]),
+            speed_m_s=float(sample["speed_m_s"]),
+            vertical_speed_m_s=float(velocity[2]),
+            horizontal_speed_m_s=math.hypot(velocity[0], velocity[1]),
+            tilt_deg=self._tilt_deg(sample["attitude_quaternion"]),
+            angular_speed_rad_s=float(sample["angular_speed_rad_s"]),
+            horizontal_error_m=math.hypot(position[0], position[1]),
+            main_engine_fuel=sample["main_engine_fuel"],
+        )
 
     def _evaluate_result(self, result: StepResult) -> StepResult:
         """Attach the configured reward to a completed physical transition."""
@@ -1234,18 +990,16 @@ class KSPEnv:
                 and self._episode.last_observation is not None
             ):
                 episode = self._episode
-                episode.status = "crash"
-                episode.damage_detected = episode.done = True
-                episode.damage_reason = "vessel_destroyed" if active is None else "debris"
+                record_damage(episode, "vessel_destroyed" if active is None else "debris")
                 safety = self._require_safety_config()
                 control_interval_s = self._control_interval_s()
                 control_hz = 1.0 / control_interval_s
                 ut_s = (
-                    float(episode.previous_sample["ut_s"])
+                    float(episode.previous_sample.ut_s)
                     if episode.previous_sample is not None
                     else episode.started_ut_s
                 )
-                info = self._episode_info(
+                info = episode_info(
                     episode,
                     episode.previous_sample,
                     ut_s,
@@ -1290,11 +1044,11 @@ class KSPEnv:
             observation = self._observation_from_sample(raw)
             sample = self._tick_contact_sample(raw)
             if episode is None:
-                episode = self._initialize_episode(start, sample, observation)
-            dt_s = start - episode.previous_sample["ut_s"]
+                episode = initialize_episode(start, sample, observation, safety)
+            dt_s = start - episode.previous_sample.ut_s
             if dt_s < 0:
                 raise TickError("tick sample UT moved backwards")
-            self._update_episode(episode, sample, observation, dt_s, safety, horizon)
+            update_episode(episode, sample, observation, dt_s, safety, horizon)
             main_before = episode.main_fuel_used_kg
             rcs_before = episode.rcs_fuel_used_kg
             if time.monotonic() >= deadline:
@@ -1327,9 +1081,8 @@ class KSPEnv:
                     if self._episode is None or (active is not None and not debris):
                         raise VesselError("active vessel changed during a step")
                     # Keep the last verified frame, but account for UT through destruction.
-                    episode.status = "crash"
-                    episode.done = episode.damage_detected = lost_vessel = True
-                    episode.damage_reason = "debris" if debris else "vessel_destroyed"
+                    lost_vessel = True
+                    record_damage(episode, "debris" if debris else "vessel_destroyed")
                     episode.elapsed_s += tick_dt
                     if ticks == 1 and observation == self._episode.last_observation:
                         observation = self._episode.last_observation
@@ -1338,7 +1091,7 @@ class KSPEnv:
                 samples.append(raw)
                 observation = self._observation_from_sample(raw)
                 sample = self._tick_contact_sample(raw)
-                self._update_episode(episode, sample, observation, tick_dt, safety, horizon)
+                update_episode(episode, sample, observation, tick_dt, safety, horizon)
                 if interval is None:
                     break
                 tolerance = min(tick_dt / 4, ticks * math.ulp(ut) + interval * 2**-24)
@@ -1365,8 +1118,8 @@ class KSPEnv:
         self._episode = episode
         duration = interval if interval is not None else ut - start
         control_hz = 1.0 / duration if duration else None
-        info = self._episode_info(episode, sample, start, ut, ticks, interval, control_hz, safety,
-                                  vessel_destroyed=lost_vessel or sample["vessel_destroyed"] or sample["vessel_type"] == "debris",
+        info = episode_info(episode, sample, start, ut, ticks, interval, control_hz, safety,
+                                  vessel_destroyed=lost_vessel or sample.vessel_destroyed or sample.vessel_type == "debris",
                                   observation_stale=lost_vessel)
         info.update(action_applied=action_applied,
                     step_main_fuel_used_kg=episode.main_fuel_used_kg - main_before,
@@ -1714,8 +1467,8 @@ class KSPEnv:
                 check = self._check_initial_envelope(observation, initial_state)
             ut_s = float(conn.space_center.ut)
             sample = self._contact_sample(observation, ut_s)
-            self._episode = self._initialize_episode(
-                ut_s, sample, observation
+            self._episode = initialize_episode(
+                ut_s, sample, observation, self._require_safety_config()
             )
         except ResetError:
             raise
