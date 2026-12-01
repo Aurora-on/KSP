@@ -2,6 +2,15 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-01 — KSP Gymnasium wrapper smoke test
+
+`KSPGymEnv` was exercised against the live `Mun landing 1` adapter save. Its
+`reset(options={"save_name": ...})` returned a float32 `(14,)` observation with
+`mode="named_save"`; a zero action returned a Gymnasium five-tuple with
+`reward=0.0`, `reward_defined=false`, and status `flying`. The game was restored
+to the Apollo-like base and left paused. This verifies wrapper mechanics, not a
+task landing or reward definition.
+
 ## 2026-12-01 — Apollo simulator calibration configuration
 
 The final Apollo-like craft now has a checked-in simulator configuration,
