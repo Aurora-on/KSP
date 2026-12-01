@@ -30,17 +30,14 @@ task contract, decision log or validation record. Follow the
 - Observations now use right-handed ENU, contact-patch clearance and the
   configured KSP body reflection; runtime reset remains best-effort and
   unvalidated.
-- A thin `KSPGymEnv` exposes the adapter through Gymnasium's five-tuple API;
-  KSP reward remains undefined (`reward_defined=false` unless a callback is
-  supplied).
+- The Apollo training and deployment workflow exports a calibrated policy and reads it back through the 10 Hz KSP runner. A complete CPU smoke run and fake-transport recording are documented in [validation.md](validation.md).
+- Both vector interfaces share the held decision boundary. The adapter can calculate the versioned landing reward, and recorded flights enable it automatically.
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 
 ## Open blockers
 
-- Final Apollo-like craft parameters: mass, inertia, thrust, Isp, RCS gains and
-  contact offset.
-- Apollo-like craft confirmation; action-axis convention measured on both candidates; per-craft actuator gains and throttle delay remain calibration data.
+- Restore the selected Apollo descent save or rebuild and measure a candidate on the flight host. The simulator has a calibrated Apollo configuration. Contact, damage detection and the assumed RCS lever arm still need in-game verification. [Base recovery](apollo-base-recovery.md)
 - Reset acceptance under the declared initial-state envelope, plus a fixed
   held-out bank; exact requested-state reproduction is not required.
 - KSP task-level safe landing under the frozen contract.

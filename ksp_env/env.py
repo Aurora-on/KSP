@@ -1698,6 +1698,12 @@ class KSPEnv:
         check = None
         requested = None
         try:
+            required_vessel = self._scenario_config().get("required_vessel_name")
+            if required_vessel is not None:
+                target = self.config.raw["target_body"]
+                if vessel.name != required_vessel or vessel.orbit.body.name != target:
+                    raise ResetError(f"save {name!r} loaded {vessel.name!r} at {vessel.orbit.body.name!r}; "
+                                     f"expected {required_vessel!r} at {target!r}")
             self._neutralize_controls(vessel)
             self._controlled_vessel = None
             if initial_state is None:

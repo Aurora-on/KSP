@@ -27,6 +27,33 @@ python -m pip check
 python -m pytest agent/tests -q
 ```
 
+## 在 Apollo 上从训练到游戏运行
+
+以下命令从仓库根目录运行。训练在六自由度模拟器内完成，脚本控制器生成演示，世界模型用记录的转移拟合，策略先克隆演示动作，再通过想象更新。最终按验证表现选择在线策略，将 CPU 可加载的权重写入 `policy.pt`，同时写出评估结果和包含 SHA-256 的 `export.json`。每次运行使用新输出目录。
+
+```sh
+# 用小预算检查各阶段及导出
+python agent/scripts/train_apollo.py --smoke --device cpu --out agent/runs/apollo-smoke
+python tests/check_ksp_checkpoint.py --checkpoint agent/runs/apollo-smoke/policy.pt \
+  --out reports/apollo-fake-check
+
+# 单种子完整 S1 / S3 配方，含 24 轮在线训练
+python agent/scripts/train_apollo.py --seed 31 --device cpu --out agent/runs/apollo-training
+```
+
+在 KSP 主机上使用同一版代码和导出的 `policy.pt`。安装固定版本的 kRPC，加载包含 Apollo 基座的存档并打开 kRPC 服务。若要重建或取回基座，请按[基座恢复说明](../docs/apollo-base-recovery.md)操作。
+
+```sh
+python -m pip install -c requirements/runtime.txt krpc protobuf
+python scripts/doctor.py --output reports/apollo-doctor.json
+python scripts/run_ksp_episode.py --apollo --controller checkpoint \
+  --checkpoint agent/runs/apollo-training/policy.pt --record-dir reports/apollo-flight \
+  --split validation
+python -c 'from mun_agent.dataset import load_ksp_dataset; r,m=load_ksp_dataset("reports/apollo-flight", expected_split="validation"); print(m["status_counts"], r.transitions, m["infrastructure_error_count"], m["checkpoint_sha256"])'
+```
+
+这条游戏命令从命名基座执行一次诊断飞行，按 10 Hz 游戏时间控制，记录触地结局、奖励、动作与实际起点。原基座的历史读回下降速度约 11 m/s，已经超出正式起点范围。需要验收命名起点时加 `--require-initial-envelope`；需要按冻结分布抽样时加 `--initial-state-seed 33`，此时首个控制帧必须通过包络检查。新基座可用 `--save-name` 指定，远程 kRPC 可用 `--address` 指定。运行数据中的 `checkpoint_sha256` 应与导出凭据的 `policy_sha256` 相同。
+
 ## 采集 M2R 回放
 
 以下命令从仓库根目录运行。三份数据分别用于拟合、开发时选方案和最终质量验收。每份都从模拟器的 `train` 划分生成完整回合，采集根种子不同。策略阶段的固定验证与测试清单另行使用。

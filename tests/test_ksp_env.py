@@ -1137,6 +1137,23 @@ class StepSequencingTests(unittest.TestCase):
         self.assertEqual(observation.main_engine_fuel, 60.0)
         env.close()
 
+    def test_apollo_profile_rejects_wrong_vessel_or_body_before_writing_controls(self):
+        from scripts.run_ksp_episode import apollo_profile
+        config, asset = apollo_profile()
+        for name, body in ((asset["vessel_name"], "Kerbin"), ("other vessel", "Mun")):
+            with self.subTest(name=name, body=body):
+                conn = _FakeConnection()
+                conn.space_center.load = lambda save_name: setattr(conn.krpc, "game_state_loads", 2)
+                vessel = conn.space_center.active_vessel
+                vessel.name = name
+                vessel.orbit.body.name = body
+                env = KSPEnv(config, connection=conn)
+                with patch.object(env, "_neutralize_controls") as neutralize:
+                    with self.assertRaisesRegex(ResetError, "expected"):
+                        env.reset(save_name=asset["save_name"])
+                    neutralize.assert_not_called()
+                env.close()
+
     def test_reset_applies_runtime_initial_state_after_loading_base(self):
         env, connection = self.make_env()
 

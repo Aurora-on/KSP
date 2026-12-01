@@ -2,6 +2,12 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-01 — Apollo training and deployment smoke run
+
+`python agent/scripts/train_apollo.py --smoke --seed 31 --device cpu --out agent/runs/apollo-aligned-smoke` used the Apollo calibration for six source training episodes, three development episodes and eight policy-prefill episodes. The run made 16 initial model updates, 256 cloning updates and one online round (two model and two actor updates). The exported round-one policy SHA-256 was `bae8eecc64d6cb1aa53ce509602d043aa2f8949c3c2245742bb47af8c15e8ccd`. Both simulator validation episodes crashed. A separate delayed-throttle MockKSPBackend evaluation of the same two starts and policy also recorded two crashes.
+
+The Fake kRPC check ran this exact checkpoint through the Apollo game-command entry point. Five 20 ms physics ticks formed its first decision interval. An injected impact ended the second after 40 ms. Loading the recorded replay preserved both policy actions to an absolute tolerance of 1e-6. The capture carries `backend_source=fake_krpc`. On this Mac the game and kRPC plug-in were present, but the selected Apollo save was absent and both configured ports refused connections. A learned-policy landing in the actual game is pending. [Reproduction and live entry point](../agent/README.md#在-apollo-上从训练到游戏运行)
+
 ## 2026-12-01 — KSP Gymnasium wrapper smoke test
 
 `KSPGymEnv` was exercised against the live `Mun landing 1` adapter save. Its
