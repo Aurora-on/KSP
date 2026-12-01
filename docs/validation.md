@@ -95,11 +95,11 @@ before the event logic sees it.
 
 The contact detector now uses this unclamped crossing first and retains the
 last airborne sample; `Vessel.situation` and grounded legs are secondary
-confirmation. Three fresh `--case contact` runs after the change all reported
+confirmation. Four fresh `--case contact` runs after the change all reported
 `crash` on both sides, with terminal step `54` or `55` (step delta `0` or `1`),
 episode-time difference `0.032–0.132 s` and landing-error difference
-`18.8–19.3 mm`. The KSP touchdown speed was stable at `19.73–19.79 m/s` versus
-the simulator's `19.96–19.97 m/s` (`0.20–0.23 m/s` difference); the previous
+`18.8–19.3 mm`. The KSP touchdown speed was stable at `19.73–19.76 m/s` versus
+the simulator's `19.96–19.97 m/s` (`0.20–0.24 m/s` difference); the previous
 post-impact `3.0–3.1 m/s` events no longer appeared. The event now records the
 first negative clearance and the last positive sample before it.
 
