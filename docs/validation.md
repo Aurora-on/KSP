@@ -2,6 +2,20 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-01 — Calibrated Apollo policy selection and fixed simulator test
+
+Three seeds shared the same S1 initialization and each completed a behavior-cloning warm start and 24 online imagination rounds. The independent S1 assessment appears below. Selection used the 100 validation starts and ranked safety, safe landings inside 5 m, mean simulator return and round in that order. The selected online rounds for seeds 31, 32 and 33 were 1, 2 and 2. They scored 96, 98 and 97 safe landings inside 5 m on validation. At round 24 the counts fell to 48, 57 and 46, with 100, 100 and 97 safe landings respectively. Seed 32 round 2 was selected before opening the test split.
+
+| Fixed simulator test, 100 common starts | Safe | Safe within 5 m | Mean landing error (m) | Mean propellant (kg) | Mean first-contact speed (m/s) | Mean simulator return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Scripted controller | 100 | 100 | 1.285 | 76.823 | 0.657 | 86.756 |
+| Seed 32 behavior clone | 100 | 99 | 1.653 | 77.915 | 0.642 | 86.880 |
+| Seed 32 round 2 online policy | 100 | 99 | 1.927 | 72.919 | 0.767 | 87.431 |
+
+The fixed test used manifest `49b5b8a90e38eb6895d02a2581f0b8132c6b1b851879a82b511acc5ad0645ba4`. With immediate throttle the clone and selected online policy respectively had 95 and 93 safe in-target landings for seed 31, 99 and 99 for seed 32, and 100 and 100 for seed 33. Repeating the same starts with a 20 ms throttle delay gave the same counts for each of the six policies. All six scored 100/100 safe under both conditions. The delay changed mean simulator return by −0.00406 to −0.00265 across policies.
+
+Both selected seed-32 inference exports reproduced the original policy's actions on all 100 validation first frames. Each passed a separate Fake kRPC game-entry and replay check with two recorded decisions, an injected impact and zero infrastructure errors. The online export SHA-256 was `ba677f0148ada2233938b4608c0afb5d0413e5658a9ecd69456994f28f50dc01` and the clone digest was `07ffb6847948e5c41781796549a751bbf73ca035bf90de7a81169f2dbdb3c41c`. Actual KSP performance of these weights is unmeasured. [Study and replay commands](../agent/README.md#在-apollo-上从训练到游戏运行)
+
 ## 2026-12-01 — Frozen Apollo world-model evaluation
 
 The simulator generated 200 training, 50 development, 50 held-out and 400 policy-prefill episodes. Only the development split selected the S1 checkpoint (update 15,000 of 22,500, seed 31). The 50 held-out episodes contained 12 safe landings, 30 crashes, seven timeouts and one boundary exit. The held-out data and selected weights have SHA-256 digests recorded in the evaluation output. The shared policy validation and test starts use separate seed namespaces.

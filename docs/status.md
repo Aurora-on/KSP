@@ -11,7 +11,11 @@ task contract, decision log or validation record. Follow the
 - Normative task: [Mun landing](task-spec.md)
 - Machine-readable values and readiness flags:
   [`configs/mun_landing.toml`](../configs/mun_landing.toml)
-- Recorded target and readiness flags: [`configs/mun_landing.toml`](../configs/mun_landing.toml)
+
+## Apollo simulator and agent
+
+- The scripted baseline completed the 100 fixed simulator starts. The Apollo S1 world model failed its all-altitude motion criterion. The validation-selected S3 policy (seed 32, round 2) and its behavior clone have independent fixed-test results. Target accuracy deteriorated at later online rounds on all three seeds. [Apollo results](validation.md)
+- Four pretraining/imagination combinations have been rehearsed on frozen Mock data. The training and evaluation interfaces track physical interactions, failures and imagined updates separately. The formal KSP comparisons still need a frozen real collection and evaluation bank. [Experiment framework](../agent/docs/OFFLINE_COMPARISON.md)
 
 ## KSP integration
 
@@ -61,7 +65,6 @@ task contract, decision log or validation record. Follow the
 ## Open blockers
 
 - Local game execution requires the team’s Apollo save or a measured rebuilt candidate. [Base recovery](apollo-base-recovery.md)
-
 - Final Apollo-like KSP craft/contact calibration: leg offset, damage
   semantics and repeatable craft/hash verification. The simulator parameters
   are recorded in `simulator/configs/apollo.json`.

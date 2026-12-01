@@ -101,8 +101,8 @@ def policies(root, output, vehicle):
                 save_json(output / f"seed-{seed}-{method}-{label}.json", report)
             by_method[method] = dict(checkpoint_sha256=trained_hash, nominal=test_metrics(nominal),
                                      delay=test_metrics(delayed), paired=paired_delay(nominal, delayed))
-            if seed == winner["seed"] and method == "online":
-                export = output / "policy.pt"
+            if seed == winner["seed"]:
+                export = output / ("policy.pt" if method == "online" else "bc-only.pt")
                 torch.save(policy_checkpoint(policy.actor, policy.spec), export)
                 loaded = load_policy(export, expected_config=vehicle)
                 for start in validation["starts"]:
@@ -110,7 +110,8 @@ def policies(root, output, vehicle):
                     loaded.reset()
                     policy.reset()
                     np.testing.assert_array_equal(loaded(observation), policy(observation))
-                summary["exported_policy_sha256"] = file_hash(export)
+                digest_key = "exported_policy_sha256" if method == "online" else "exported_bc_sha256"
+                summary[digest_key] = file_hash(export)
         summary["seeds"][str(seed)] = dict(selected_round=candidate["best"]["iteration"], methods=by_method)
     save_json(output / "summary.json", summary)
 

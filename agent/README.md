@@ -41,6 +41,12 @@ python tests/check_ksp_checkpoint.py --checkpoint agent/runs/apollo-smoke/policy
 python agent/scripts/train_apollo.py --seed 31 --device cpu --out agent/runs/apollo-training
 ```
 
+复现三个种子的 Apollo 研究时，可共用一次数据采集和 S1 拟合，并对各验证选点和对应行为克隆策略做固定测试。运行目录包含 `wm-heldout/heldout.json`、`report/selection.json`、`curve.png` 和 `frozen/`。后者保存逐种子即时/20 ms 油门延迟结果，以及选中种子的两份纯推理权重。在已激活的项目环境中，从仓库根目录执行
+
+```sh
+bash agent/scripts/run_apollo_study.sh agent/runs/apollo-study-new
+```
+
 在 KSP 主机上使用同一版代码和导出的 `policy.pt`。安装固定版本的 kRPC，加载包含 Apollo 基座的存档并打开 kRPC 服务。若要重建或取回基座，请按[基座恢复说明](../docs/apollo-base-recovery.md)操作。
 
 ```sh

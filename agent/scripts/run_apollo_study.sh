@@ -30,3 +30,4 @@ mun-agent report "${runs[@]}" --validation "$study/validation.json" --test "$stu
 mun-agent plot "${runs[@]}" --out "$study/curve.png"
 python agent/scripts/evaluate_apollo.py --root "$study" --stage policies --out "$study/frozen"
 python tests/check_ksp_checkpoint.py --checkpoint "$study/frozen/policy.pt" --out "$study/fake-krpc"
+python tests/check_ksp_checkpoint.py --checkpoint "$study/frozen/bc-only.pt" --out "$study/fake-krpc-bc"
