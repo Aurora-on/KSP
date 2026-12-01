@@ -59,7 +59,8 @@ task contract, decision log or validation record. Follow the
 - Action-axis convention is measured; per-craft actuator gains and throttle
   delay remain calibration data.
 - Full reset acceptance under the declared initial-state envelope, plus a fixed
-  held-out bank; the five-state pilot is not the final bank.
+  held-out bank; the five-state pilot is not the final bank. Low-altitude
+  `Debug` injection on Apollo currently yields a zero-mass vessel.
 - KSP 10 Hz terminal plumbing is verified; low-speed safe landing, damage
   semantics, the 5 s stability window and pre-impact versus post-contact
   angular-safety semantics remain open.

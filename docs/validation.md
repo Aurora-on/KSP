@@ -25,6 +25,18 @@ This is a pilot, not the final fixed bank: the full seed/count/split decision
 and persisted evaluation bank remain open. `initial_state_ready` and
 `reset_step_validated` stay `false`.
 
+### Low-altitude runtime injection probe
+
+A separate attempt to create low-altitude starts with
+`reset(initial_state=...)` at requested clearances of `20`, `10` and `5 m`
+left the active Apollo-like vessel with mass `0.0 kg` and no readable
+LiquidFuel/Oxidizer resources; `observe()` then raised `VesselError`. A
+`create_initial_save(..., position_m=(0, 0, 2))` attempt failed the same way.
+The task-profile runtime pilot at `80–120 m` succeeded, so this is a
+low-altitude reset limitation, not a general reset failure. It blocks the
+low-altitude-drop approach to safe-landing testing; the scripted episode used
+the normal base descent instead. The cause is not yet diagnosed.
+
 ## 2026-12-01 — Task-profile episode mechanics
 
 `scripts/probe_task_episode.py` was used against the frozen task profile to
