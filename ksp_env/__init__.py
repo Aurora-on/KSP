@@ -27,7 +27,13 @@ from .contracts import (
     require_number,
 )
 from .env import KSPEnv
-from .initial_states import InitialState, sample_bank, sample_initial_state
+from .initial_states import (
+    InitialState,
+    InitialStateCheck,
+    InitialStateEnvelope,
+    sample_bank,
+    sample_initial_state,
+)
 
 __all__ = [
     "OBSERVATION_VECTOR_FIELDS",
@@ -40,6 +46,8 @@ __all__ = [
     "KSPEnv",
     "KSPEnvError",
     "InitialState",
+    "InitialStateCheck",
+    "InitialStateEnvelope",
     "Observation",
     "ResetError",
     "ResetInfo",

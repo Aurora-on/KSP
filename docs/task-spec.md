@@ -52,8 +52,9 @@ Gains and throttle delay remain actuator-calibration data, not part of the 4-wid
 
 ## 4. Reset and step semantics
 
-- Reset uses a named save/snapshot, checks `game_state_loads` and verifies post-reset tolerances. `SpaceCenter.can_save` describes saving, not loading; it must not block a load.
-- The exact save name, snapshot hash and tolerance are **TBD**.
+- Reset loads a named save/snapshot and checks `game_state_loads`. `SpaceCenter.can_save` describes saving, not loading; it must not block a load.
+- KSP reset is best-effort: loading or applying a `Debug` state can advance universal time and physics, so the requested and observed states can differ. The observed state is authoritative and is the episode start.
+- Acceptance requires the expected Flight scene and a usable vessel; once the final craft is frozen, it also requires the expected craft identity. The observed state must be inside the declared initial-state envelope. Exact reproduction of the requested state is not required. Record requested-versus-observed residuals and reset timing. The exact save name, snapshot hash, craft identity and numeric acceptance margin remain **TBD**.
 - Stepping uses kRPC 0.7 `hold_tick`, `next_tick` and `release_tick`. For consecutive task transitions, read the first observation and issue actions inside a control session. The adapter holds the physics tick across policy decisions and releases it on session exit. Standalone steps release their own hold. [Adapter API](ksp-env.md#stepping-by-game-time)
 - Record the actual universal-time delta for every step and compare it with the intended action interval.
 - Do not wait for streams while holding a tick. Use measured timing to detect hold timeouts.
@@ -61,11 +62,9 @@ Gains and throttle delay remain actuator-calibration data, not part of the 4-wid
 
 Implementation note: the core adapter uses Gymnasium-compatible `terminated`/`truncated` semantics but does not depend on the `gymnasium` package. A `gym.Env` wrapper is deferred until the reward, observation space and action space are fixed. The KSP adapter's current contact detector uses `Vessel.situation` and records pre-impact and contact samples. KSP/kRPC use a left-handed coordinate system; the adapter reflects the surface frame to right-handed ENU and reflects the KSP body frame to the task body frame. The configured body reflection is `KSP +X -> task +X`, `+Y -> task +Z`, `+Z -> task +Y`; it remains a craft-specific mapping before final calibration. KSP damage mapping remains `TBD`.
 
-For randomized KSP episodes, the adapter supports `reset(initial_state=...)`: it loads the named base save, applies the sampled target-frame state with kRPC `Debug`, and returns the observed state as the episode start. The observed state is authoritative; Debug calls can advance game time, and correction/tolerance acceptance remains **TBD**.
+For randomized KSP episodes, the adapter supports `reset(initial_state=...)`: it loads the named base save, applies the sampled target-frame state with kRPC `Debug`, and returns the observed state as the episode start. Correction is limited and best-effort, not an exact state-set operation. If the observed state remains outside the declared initial-state envelope after the allowed attempts, the reset is an infrastructure failure and is not used as an episode start.
 
-KSP `SpaceCenter.load` currently zeroes vessel angular velocity; this is a
-known KSP-specific reset deviation, not yet a change to the frozen S3
-angular-velocity distribution.
+KSP `SpaceCenter.load` currently zeroes vessel angular velocity. The runtime path sets angular velocity after the load, but the observed value remains authoritative. This is a known KSP-specific reset deviation, not a change to the frozen S3 distribution; exact reproduction of the requested angular velocity is not required.
 
 ## 5. Safety, precision and failure
 
@@ -105,7 +104,7 @@ Imagined transitions are never counted as KSP data. RQ2 variants use the same re
 The following MUST remain marked `TBD` until a decision is recorded:
 
 - Lander model and its mass/inertia/engine/RCS parameters.
-- Named descent save, reset construction and achievable readback tolerances.
+- Named descent save, reset construction, numeric acceptance margin and achievable readback residuals.
 - Final craft-specific body mapping, actuator axes/scaling and physical calibration.
 - Touchdown-detection tolerance and the mapping from KSP contact signals to an uninterrupted stable interval.
 - KSP interaction budget and per-group simulator budget.

@@ -59,9 +59,54 @@ A runtime reset was attempted from the base with a requested state of
 velocity `(0.01, -0.02, 0.03)` rad/s. The observed state was
 `position=(2.211, 0.780, 51.468)` m, `velocity=(0.499, -0.500, -8.894)` m/s and
 angular velocity `(0.0078, -0.0197, 0.0266)` rad/s. Debug calls advanced the
-state, so raw runtime reset is not yet a task-grade reset; bounded correction
-and tolerance acceptance remain open. The base save was restored and the game
-left paused.
+state. The observed altitude is outside the declared `80–120 m` envelope, and
+the observed vertical speed is outside the declared `[-8, -3] m/s` envelope;
+this attempt is therefore not acceptable as an episode start. The limitation
+does not justify chasing exact reproduction of the requested `100.0 m` state:
+correction should be limited and best-effort, and acceptance should use the
+observed state inside the envelope. The base save was restored and the game
+left paused. `reset_step_validated` remains `false`.
+
+## 2026-11-30 — Runtime reset envelope probe
+
+Using five seed-33 sampled S3 states per candidate, `KSPEnv.reset(initial_state=...)`
+was run once per state. It loaded the candidate base, applied one `Debug` state
+and checked the observed state against the declared envelope.
+
+| Candidate | Raw accepted | Raw observed clearance | Fixed precompensation accepted |
+| --- | --- | --- | --- |
+| two-stage | 0/5 | 31.7–73.1 m | 3/5 |
+| Apollo-like | 0/5 | 31.5–72.7 m | 3/5 |
+
+The single-application raw reset was below the `80–120 m` clearance envelope
+on every sample. The observed vertical speed was also about `3.9 m/s` more
+negative than requested, so several samples failed the `[-8, -3] m/s` range as
+well. A diagnostic fixed precompensation of `+50 m` clearance and `+4 m/s`
+vertical velocity accepted 3/5 per candidate; the failures were overshoot of
+the high-altitude samples and one near-boundary horizontal position. That fixed
+offset is not a correction design and does not make runtime reset task-grade.
+
+A follow-up tested whether `Debug.gravity_multiplier = 0.0` had simply not taken
+effect before the application. With a `1.0 s` wait, the multiplier was active:
+vertical speed changed by only `0.03 m/s` over the next second, compared with
+`1.20 m/s` at normal gravity. The same sample still reset to `56.80 m` instead
+of the requested `102.81 m`, so the reset bias is not gravity-setter latency.
+
+Calling `Debug.set_position` again after the wait also did not reach the target.
+With the target surface coordinate `(104.11, 19.02, 7.93)`, the first call
+observed `(72.62, 19.02, 7.93)` and the second `(63.97, 19.02, 7.93)`. Each
+call advanced UT by about `2.5 s` while the vessel retained its downward
+velocity, consistent with motion during the blocking RPC rather than a lost
+teleport. Calling `set_position` while paused blocked and was not a usable
+workaround.
+
+Zeroing velocity first was also tested. `Debug.set_velocity((0, 0, 0))` left
+the task-frame vertical speed at `-3.58 m/s`; three further zero calls settled
+at `-3.55 m/s`, and the vessel still dropped about `4.7 m` per call. Setting
+the sampled desired velocity afterward produced `-7.09 m/s`, consistent with
+the residual adding to the request. Zero-first ordering alone therefore did
+not fix the reset. The game restored `gravity_multiplier = 1.0`, reloaded the
+base and left it paused. `reset_step_validated` remains `false`.
 
 ## 2026-11-26 — Source-domain transfer sensitivity
 
