@@ -94,9 +94,9 @@ def in_target(info: dict, target_radius: float) -> bool:
 
 def rollout(config: SimConfig, initial_state: dict | None = None, seed: int = 7,
             controller: str | Callable = "scripted", controller_config: SimConfig | None = None,
-            record: bool = False) -> tuple[dict, dict | None]:
+            record: bool = False, *, one_tick_throttle_delay: bool = False) -> tuple[dict, dict | None]:
     """Run one episode. A supplied policy sees only the observation array."""
-    env = LanderEnv(config)
+    env = LanderEnv(config, one_tick_throttle_delay=one_tick_throttle_delay)
     options = {"initial_state": initial_state} if initial_state is not None else None
     obs, info = env.reset(seed=seed, options=options)
     if isinstance(controller, str):
@@ -161,14 +161,14 @@ def rollout(config: SimConfig, initial_state: dict | None = None, seed: int = 7,
 
 
 def evaluate(config: SimConfig, manifest: dict, controller: str | Callable = "scripted",
-             controller_config: SimConfig | None = None) -> dict:
+             controller_config: SimConfig | None = None, *, one_tick_throttle_delay: bool = False) -> dict:
     validate_manifest(manifest)
     _require_matching_config(config, manifest)
     episodes = []
     start = time.perf_counter()
     for entry in manifest["starts"]:
         result, _ = rollout(config, entry["initial_state"], int(entry["seed"]),
-                            controller, controller_config)
+                            controller, controller_config, one_tick_throttle_delay=one_tick_throttle_delay)
         result["start_id"] = entry["id"]
         episodes.append(result)
     safe = [e for e in episodes if e["is_success"]]
@@ -184,6 +184,8 @@ def evaluate(config: SimConfig, manifest: dict, controller: str | Callable = "sc
                "transitions": sum(e["transitions"] for e in episodes),
                "wall_time_seconds": time.perf_counter() - start,
                "episodes": episodes}
+    if one_tick_throttle_delay:
+        summary["main_engine_delay_s"] = config.physics_dt
     for field in ("landing_error", "main_fuel_used", "rcs_fuel_used", "total_fuel_used"):
         summary[f"mean_{field}_safe"] = (float(np.mean([e[field] for e in safe]))
                                          if safe and all(e[field] is not None for e in safe) else None)
