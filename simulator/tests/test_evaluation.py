@@ -130,3 +130,19 @@ def test_recording_arrays_align_and_keep_final_observation(tmp_path, ending):
         else:
             assert saved["dt"][-1] == pytest.approx(0.05)
             assert saved["observations"][-1, 2] < saved["observations"][0, 2]
+
+
+def test_precision_includes_unsafe_impact_and_callable_sweep_is_json():
+    config = SimConfig()
+    initial = replace(config.initial, horizontal_position=0., horizontal_velocity=0.,
+                      altitude=(.2, .2), vertical_velocity=(-5., -5.))
+    config = replace(config, initial=initial)
+    manifest = evaluation.generate_initial_states(config, count=1, split="test")
+    def zero(obs):
+        return np.zeros(4, dtype=np.float32)
+    result = evaluation.evaluate(config, manifest, zero)
+    assert result["status_counts"] == {"crash": 1}
+    assert result["episodes"][0]["in_target"] is True
+    assert result["precision_rate"] == 1 and result["safe_in_target_rate"] == 0
+    sweep = evaluation.parameter_sweep(config, manifest, scales=(1,), controller=zero)
+    assert json.loads(json.dumps(sweep, allow_nan=False))["controller"] == "callable"
