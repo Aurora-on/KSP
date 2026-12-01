@@ -43,20 +43,19 @@ The command used was:
   --output reports/apollo-parity.json
 ```
 
-A separate `--case contact` run used the same base and zero throttle until both
-KSP and `LanderEnv` reported terminal contact. Three runs agreed on the outcome:
-both sides reported `crash` at terminal step `55` (one simulator run terminated
-at step `54`). KSP and simulator episode times differed by `0.091–0.191 s`,
-landing error by `19.3–21.7 mm`, and the first KSP event was sometimes captured
-after the impact: one run reported touchdown speed within `0.18 m/s` of the
-simulator (`19.79` vs `19.97 m/s`), while two runs recorded `3.14` and
-`3.03 m/s` with `preimpact_ut_s` after the impact. KSP also reported `contact=true` on crash
+Before the unclamped-clearance fix, a separate `--case contact` run used the
+same base and zero throttle until both KSP and `LanderEnv` reported terminal
+contact. Three runs agreed on the outcome: both sides reported `crash` at
+terminal step `55` (one simulator run terminated at step `54`). KSP and
+simulator episode times differed by `0.091–0.191 s`, landing error by
+`19.3–21.7 mm`, and the first KSP event was sometimes captured after the
+impact: one run reported touchdown speed within `0.18 m/s` of the simulator
+(`19.79` vs `19.97 m/s`), while two runs recorded `3.14` and `3.03 m/s` with
+`preimpact_ut_s` after the impact. KSP also reported `contact=true` on crash
 while the simulator's crash touchdown leaves `contact=false`.
 
 This confirms contact outcome agreement for the tested crash, but not
-task-grade contact telemetry. In particular, the KSP contact event can sample a
-post-impact state on some ticks, so reward/termination integration must not use
-that event without validation. The free-fall probe intentionally crashes the
+task-grade contact telemetry. The free-fall probe intentionally crashes the
 base craft and restores the base and pause state afterwards.
 
 ### kRPC contact-interface check
@@ -94,9 +93,20 @@ a kRPC caching or serialization bug. The adapter also amplifies it by using
 `Vessel.situation` as the only contact source and by clamping clearance to zero
 before the event logic sees it.
 
-The follow-up fix should detect the unclamped clearance crossing (with the last
-airborne sample retained) and use leg/situation state only as a secondary
-confirmation. That change remains pending; it is not part of this measurement.
+The contact detector now uses this unclamped crossing first and retains the
+last airborne sample; `Vessel.situation` and grounded legs are secondary
+confirmation. Three fresh `--case contact` runs after the change all reported
+`crash` on both sides, with terminal step `54` or `55` (step delta `0` or `1`),
+episode-time difference `0.032–0.132 s` and landing-error difference
+`18.8–19.3 mm`. The KSP touchdown speed was stable at `19.73–19.79 m/s` versus
+the simulator's `19.96–19.97 m/s` (`0.20–0.23 m/s` difference); the previous
+post-impact `3.0–3.1 m/s` events no longer appeared. The event now records the
+first negative clearance and the last positive sample before it.
+
+This removes the observed touchdown-speed instability for the free-fall case,
+but it is still a crash test, not a task-grade safe-landing or damage
+validation. The free-fall probe intentionally crashes the base craft and
+restores the base and pause state afterwards.
 
 No KSP training or policy evaluation was run.
 

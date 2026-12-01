@@ -789,10 +789,15 @@ class KSPEnv:
         flight = vessel.flight(frame)
         position = observation.position_m
         velocity = observation.velocity_m_s
+        legs = vessel.parts.legs
         return ContactSample(
             ut_s=float(ut_s),
             situation=_enum_name(vessel.situation),
             surface_altitude_m=float(flight.surface_altitude),
+            clearance_m=(
+                float(flight.surface_altitude)
+                - self._contact_clearance_offset(vessel)
+            ),
             speed_m_s=math.sqrt(sum(value * value for value in velocity)),
             vertical_speed_m_s=float(velocity[2]),
             horizontal_speed_m_s=math.hypot(velocity[0], velocity[1]),
@@ -802,6 +807,7 @@ class KSPEnv:
             ),
             horizontal_error_m=math.hypot(position[0], position[1]),
             main_engine_fuel=observation.main_engine_fuel,
+            grounded_legs=sum(leg.is_grounded for leg in legs),
         )
 
     @staticmethod
@@ -843,10 +849,13 @@ class KSPEnv:
 
         velocity = sample["velocity_m_s"]
         position = sample["position_m"]
+        surface_altitude = float(sample["surface_altitude_m"])
+        contact_offset = float(sample.get("contact_clearance_offset_m", 0.0))
         return ContactSample(
             ut_s=float(sample["ut_s"]),
             situation=sample["situation"],
-            surface_altitude_m=float(sample["surface_altitude_m"]),
+            surface_altitude_m=surface_altitude,
+            clearance_m=surface_altitude - contact_offset,
             speed_m_s=float(sample["speed_m_s"]),
             vertical_speed_m_s=float(velocity[2]),
             horizontal_speed_m_s=math.hypot(velocity[0], velocity[1]),
@@ -854,6 +863,7 @@ class KSPEnv:
             angular_speed_rad_s=float(sample["angular_speed_rad_s"]),
             horizontal_error_m=math.hypot(position[0], position[1]),
             main_engine_fuel=float(main_engine_fuel),
+            grounded_legs=int(sample.get("grounded_legs", 0)),
         )
 
     def _evaluate_result(self, result: StepResult) -> StepResult:

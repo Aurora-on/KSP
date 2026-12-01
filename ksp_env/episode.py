@@ -18,11 +18,17 @@ CONTACT_SITUATIONS = frozenset({"landed", "splashed"})
 
 @dataclass(frozen=True)
 class ContactSample:
-    """One contact-relevant telemetry sample in task-frame units."""
+    """One contact-relevant telemetry sample in task-frame units.
+
+    ``clearance_m`` is the unclamped contact-patch clearance. KSP's situation
+    and leg flags are post-physics signals; contact detection uses the
+    clearance crossing and retains the last airborne sample for pre-impact data.
+    """
 
     ut_s: float
     situation: str
     surface_altitude_m: float
+    clearance_m: float
     speed_m_s: float
     vertical_speed_m_s: float
     horizontal_speed_m_s: float
@@ -30,6 +36,7 @@ class ContactSample:
     angular_speed_rad_s: float
     horizontal_error_m: float
     main_engine_fuel: float
+    grounded_legs: int = 0
 
 
 @dataclass
@@ -45,6 +52,7 @@ class EpisodeState:
     last_touchdown: dict[str, Any] | None = None
     touchdown_count: int = 0
     previous_sample: ContactSample | None = None
+    last_airborne_sample: ContactSample | None = None
     last_observation: Observation | None = None
     done: bool = False
 
@@ -79,6 +87,21 @@ def safe_motion(
     )
 
 
+def is_contact(sample: ContactSample) -> bool:
+    """Detect contact from clearance first, with KSP state as confirmation.
+
+    KSP's ``situation`` and leg-ground flags are updated after collision
+    resolution, so they can remain airborne through the first clearance
+    crossing. The unclamped contact-patch clearance is the leading signal.
+    """
+
+    return (
+        sample.clearance_m <= 0.0
+        or sample.situation in CONTACT_SITUATIONS
+        or sample.grounded_legs > 0
+    )
+
+
 def touchdown_event(
     previous: ContactSample | None, current: ContactSample
 ) -> dict[str, Any]:
@@ -99,6 +122,8 @@ def touchdown_event(
         "angular_speed_rad_s": impact.angular_speed_rad_s,
         "horizontal_error_m": impact.horizontal_error_m,
         "surface_altitude_m": current.surface_altitude_m,
+        "clearance_m": current.clearance_m,
+        "preimpact_clearance_m": impact.clearance_m,
         "situation": current.situation,
         "contact_speed_m_s": current.speed_m_s,
         "contact_tilt_deg": current.tilt_deg,
@@ -112,7 +137,7 @@ def initialize_episode(
     observation: Observation,
     safety: Mapping[str, float],
 ) -> EpisodeState:
-    contact = sample.situation in CONTACT_SITUATIONS
+    contact = is_contact(sample)
     status = "flying"
     done = False
     if contact:
@@ -127,6 +152,7 @@ def initialize_episode(
         stable_time_s=0.0,
         status=status,
         previous_sample=sample,
+        last_airborne_sample=None if contact else sample,
         last_observation=observation,
         done=done,
     )
@@ -141,7 +167,7 @@ def update_episode(
     horizon_s: float,
 ) -> None:
     episode.elapsed_s += dt_s
-    contact_now = sample.situation in CONTACT_SITUATIONS
+    contact_now = is_contact(sample)
 
     if not episode.done:
         if episode.contact and not contact_now:
@@ -149,7 +175,9 @@ def update_episode(
             episode.stable_time_s = 0.0
             episode.status = "flying"
         elif not episode.contact and contact_now:
-            event = touchdown_event(episode.previous_sample, sample)
+            event = touchdown_event(
+                episode.last_airborne_sample or episode.previous_sample, sample
+            )
             episode.touchdown_count += 1
             episode.last_touchdown = event
             if episode.touchdown is None:
@@ -182,6 +210,8 @@ def update_episode(
             episode.status = "timeout"
             episode.done = True
 
+    if not contact_now:
+        episode.last_airborne_sample = sample
     episode.previous_sample = sample
     episode.last_observation = observation
 
@@ -224,6 +254,8 @@ def episode_info(
             {
                 "situation": sample.situation,
                 "surface_altitude_m": sample.surface_altitude_m,
+                "clearance_m": sample.clearance_m,
+                "grounded_legs": sample.grounded_legs,
                 "speed_m_s": sample.speed_m_s,
                 "vertical_speed_m_s": sample.vertical_speed_m_s,
                 "horizontal_speed_m_s": sample.horizontal_speed_m_s,

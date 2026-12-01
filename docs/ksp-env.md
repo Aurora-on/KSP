@@ -167,9 +167,11 @@ The raw 0.02 s trace shows that `Vessel.situation` and `Leg.is_grounded` are
 post-physics KSP signals: they can remain airborne through the first clearance
 crossing and switch after the collision has reversed the velocity. kRPC 0.7.0
 passes those KSP values through directly, so the lag is not a transport cache.
-The adapter also clamps contact-patch clearance to zero; a contact detector
-that needs the true crossing must retain the unclamped
-`Flight.surface_altitude - contact_offset` value.
+The 14-wide observation still clamps contact-patch clearance to zero, but the
+episode detector now retains the unclamped
+`Flight.surface_altitude - contact_offset` value, triggers on its first
+non-positive sample, and records the last airborne sample as the pre-impact
+state. Situation and leg grounding are confirmation, not the primary trigger.
 
 ## Candidate-scene measurement
 
@@ -377,6 +379,10 @@ Each successful hold supplies timing data in `StepResult.info`.
 | `physics_ticks`, `control_interval_s` | Count of completed `next_tick()` calls and the requested task interval in seconds. Single-tick probes have `control_interval_s=None`. |
 | `tick_samples` | In a task step, a sample at the start and after each tick. Each carries `ut_s`, vessel `situation`, `part_count`, the counts `leg_count`, `grounded_legs`, `broken_legs`, `position_m`, `surface_altitude_m`, `velocity_m_s`, `attitude_quaternion`, `angular_velocity_rad_s`, `speed_m_s` and `angular_speed_rad_s`. Position and velocity use the right-handed ENU target frame. Attitude and angular velocity are expressed in the task body frame after the surface/body reflections. |
 
+The episode detector uses `surface_altitude_m - contact_clearance_offset_m`
+from the raw samples; `position_m[2]` in the 14-wide observation remains
+clamped at zero and must not be used as the contact-crossing signal.
+
 Leg contact, leg damage and changes in part count provide raw evidence for
 calibrating touchdown and integrity checks. Altitude, velocity and attitude
 samples preserve the motion at each physics tick so a later contact evaluator
@@ -413,11 +419,12 @@ then advance before the next call. Record that gap separately when inspecting
 standalone traces.
 
 The adapter also keeps provisional episode state. It evaluates contact from
-`Vessel.situation` (`landed` or `splashed`) using the per-tick samples, records
-the first touchdown with the last airborne speed, tilt and angular speed, and
-accumulates the stable window while contact continues. `crash`, `safe_landing`
-and `fuel_exhausted` set `terminated`; `timeout` sets `truncated`; `reward`
-remains `None`. Calling `step()` after a terminal or truncated episode raises
+the unclamped contact-patch clearance crossing in the per-tick samples, with
+`Vessel.situation` (`landed` or `splashed`) and grounded legs as confirmation.
+It records the first touchdown with the last airborne speed, tilt and angular
+speed, and accumulates the stable window while contact continues. `crash`,
+`safe_landing` and `fuel_exhausted` set `terminated`; `timeout` sets
+`truncated`; `reward` remains `None`. Calling `step()` after a terminal or truncated episode raises
 `EpisodeDoneError` until `reset()` is called. This is provisional mechanical
 evaluation, not task-level landing validation.
 

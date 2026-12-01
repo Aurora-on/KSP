@@ -1,0 +1,130 @@
+"""Offline tests for the pure KSP episode/contact state machine."""
+
+from __future__ import annotations
+
+import unittest
+
+from ksp_env.contracts import Observation
+from ksp_env.episode import (
+    ContactSample,
+    initialize_episode,
+    is_contact,
+    update_episode,
+)
+
+
+SAFETY = {
+    "stable_window_s": 0.2,
+    "max_touchdown_speed_m_s": 2.0,
+    "max_touchdown_tilt_deg": 10.0,
+    "max_touchdown_angular_velocity_deg_s": 11.459155902616466,
+    "target_radius_m": 5.0,
+}
+
+
+def _observation() -> Observation:
+    return Observation(
+        position_m=(0.0, 0.0, 1.0),
+        velocity_m_s=(0.0, 0.0, -1.0),
+        attitude_quaternion=(0.0, 0.0, 0.0, 1.0),
+        angular_velocity_rad_s=(0.0, 0.0, 0.0),
+        main_engine_fuel=100.0,
+    )
+
+
+def _sample(
+    *,
+    ut_s: float,
+    clearance_m: float,
+    speed_m_s: float,
+    situation: str = "sub_orbital",
+    grounded_legs: int = 0,
+) -> ContactSample:
+    return ContactSample(
+        ut_s=ut_s,
+        situation=situation,
+        surface_altitude_m=clearance_m + 1.0,
+        clearance_m=clearance_m,
+        speed_m_s=speed_m_s,
+        vertical_speed_m_s=-speed_m_s,
+        horizontal_speed_m_s=0.0,
+        tilt_deg=0.0,
+        angular_speed_rad_s=0.0,
+        horizontal_error_m=0.0,
+        main_engine_fuel=100.0,
+        grounded_legs=grounded_legs,
+    )
+
+
+class EpisodeContactTests(unittest.TestCase):
+    def test_clearance_crossing_detects_contact_without_situation_change(self):
+        sample = _sample(ut_s=1.0, clearance_m=-0.005, speed_m_s=19.7)
+        self.assertTrue(is_contact(sample))
+        self.assertEqual(sample.situation, "sub_orbital")
+
+    def test_grounded_leg_is_contact_even_with_positive_clearance(self):
+        sample = _sample(
+            ut_s=1.0, clearance_m=0.1, speed_m_s=0.5, grounded_legs=2
+        )
+        self.assertTrue(is_contact(sample))
+
+    def test_airborne_sample_is_not_contact(self):
+        sample = _sample(ut_s=1.0, clearance_m=0.1, speed_m_s=1.0)
+        self.assertFalse(is_contact(sample))
+
+    def test_touchdown_uses_last_airborne_sample(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(ut_s=1.0, clearance_m=0.5, speed_m_s=1.0),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        update_episode(
+            episode,
+            _sample(ut_s=1.02, clearance_m=0.1, speed_m_s=1.2),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        update_episode(
+            episode,
+            _sample(ut_s=1.04, clearance_m=-0.01, speed_m_s=1.4, grounded_legs=3),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertTrue(episode.contact)
+        self.assertEqual(episode.status, "stabilizing")
+        self.assertEqual(episode.touchdown_count, 1)
+        self.assertAlmostEqual(episode.touchdown["speed_m_s"], 1.2)
+        self.assertAlmostEqual(episode.touchdown["preimpact_ut_s"], 1.02)
+        self.assertAlmostEqual(episode.touchdown["contact_ut_s"], 1.04)
+        self.assertAlmostEqual(episode.touchdown["clearance_m"], -0.01)
+        self.assertAlmostEqual(episode.touchdown["preimpact_clearance_m"], 0.1)
+
+    def test_liftoff_clears_contact_and_tracks_new_airborne_sample(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(ut_s=1.0, clearance_m=-0.01, speed_m_s=0.5),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        self.assertTrue(episode.contact)
+        update_episode(
+            episode,
+            _sample(ut_s=1.02, clearance_m=0.1, speed_m_s=0.5, situation="flying"),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertFalse(episode.contact)
+        self.assertEqual(episode.status, "flying")
+        self.assertIsNotNone(episode.last_airborne_sample)
+        self.assertAlmostEqual(episode.last_airborne_sample.clearance_m, 0.1)
+
+
+if __name__ == "__main__":
+    unittest.main()
