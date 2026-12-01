@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure a candidate KSP landing scene without changing the game or task.
 
-This script is read-only.  It records the active craft's mass, inertia,
+By default measurement is read-only. --save-name first loads the specified save.  It records the active craft's mass, inertia,
 resources, engines and RCS parts, plus a local terrain sample around the
 configured target.  The output is evidence for selecting a craft and site; it
 does not fill the ``TBD`` fields in ``configs/mun_landing.toml``.
@@ -28,6 +28,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from ksp_env import KSPConnectionError, KSPEnv
+from ksp_env.frames import matrix_multiply, matrix_transpose
 
 
 def _enum_name(value) -> str:
@@ -277,6 +278,35 @@ def rcs_summary(vessel) -> dict:
     }
 
 
+def craft_measurements(env, vessel, resources, main_resources):
+    """Measured inertia in task axes, force authority, and deployed-leg geometry."""
+    matrix = env._body_to_task_reflection()
+    tensor = tuple(float(x) for x in vessel.inertia_tensor)
+    rows = tuple(tensor[i:i+3] for i in (0, 3, 6))
+    rotated = matrix_multiply(matrix_multiply(matrix, rows), matrix_transpose(matrix))
+    legs = []
+    for leg in vessel.parts.legs:
+        box = leg.part.bounding_box(vessel.reference_frame)
+        corners = (box.min, box.max) if hasattr(box, "min") else box
+        legs.append({"part": leg.part.name, "deployed": bool(leg.deployed),
+                     "state": _enum_name(leg.state), "bounding_box": [_vector(c) for c in corners]})
+
+    def torque(name):
+        try:
+            return [_vector(v) for v in getattr(vessel, name)]
+        except Exception:
+            # Older kRPC servers may omit these optional torque queries.
+            return None
+
+    return {"legs": {"count": len(legs), "items": legs, "gear": bool(vessel.control.gear),
+                     "contact_clearance_offset_m": env._kinematics(vessel)["contact_clearance_offset_m"]},
+            "moment_of_inertia_task_body_kg_m2": [rotated[i][i] for i in range(3)],
+            "available_torque_ksp_n_m": torque("available_torque"),
+            "available_rcs_torque_ksp_n_m": torque("available_rcs_torque"),
+            "monopropellant_mass_kg": sum(r["mass_kg"] for r in resources if r["name"].lower() == "monopropellant"),
+            "non_main_resource_mass_kg": sum(r["mass_kg"] for r in resources if r["name"] not in main_resources)}
+
+
 def build_report(
     env: KSPEnv, *, config_path: str, step_m: float, ray_start_m: float
 ) -> dict:
@@ -394,6 +424,7 @@ def build_report(
         "vessel": {
             "name": vessel.name,
             "situation": _enum_name(vessel.situation),
+            **craft_measurements(env, vessel, resources, configured_fuel_resources),
             "wet_mass_kg": float(vessel.mass),
             "dry_mass_kg": float(vessel.dry_mass),
             "resource_mass_kg": resource_mass_kg,
@@ -411,6 +442,7 @@ def build_report(
                 "sas": bool(vessel.control.sas),
                 "reaction_wheels": bool(vessel.control.reaction_wheels),
                 "input_mode": _enum_name(vessel.control.input_mode),
+                "gear": bool(vessel.control.gear),
                 "current_stage": int(vessel.control.current_stage),
             },
         },
@@ -445,6 +477,7 @@ def build_report(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/ksp_mun_test.toml")
+    parser.add_argument("--save-name", type=str.strip, help="load this named save before measuring")
     parser.add_argument("--terrain-step", type=float, default=5.0)
     parser.add_argument("--ray-start", type=float, default=100.0)
     parser.add_argument("--output", type=Path, help="write the complete report as JSON")
@@ -454,6 +487,8 @@ def main() -> int:
         parser.error("--terrain-step must be positive")
     if args.ray_start <= 0.0:
         parser.error("--ray-start must be positive")
+    if args.save_name == "":
+        parser.error("--save-name must not be empty")
 
     env = KSPEnv.from_config(args.config)
     try:
@@ -464,6 +499,8 @@ def main() -> int:
 
     try:
         conn = env.connection
+        if args.save_name is not None:
+            env._load_named_save(args.save_name, timeout_s=30.0)
         scene = _enum_name(conn.krpc.game_scene)
         if scene != "flight":
             print(f"NOT_READY: Flight scene required, current scene is {scene}", file=sys.stderr)
@@ -482,9 +519,12 @@ def main() -> int:
         vessel = report["vessel"]
         fit = target["terrain"]["fit"] or {}
         engines = vessel["engines"]
+        report["loaded_save_name"] = args.save_name
+        report["read_only"] = args.save_name is None
         resources = {row["name"]: row for row in vessel["resources"]}
 
-        print("candidate scene measurement (read-only)")
+        print(f"candidate scene measurement (loaded {args.save_name})"
+              if args.save_name else "candidate scene measurement (read-only)")
         print(f"vessel: {vessel['name']} ({vessel['situation']})")
         print(
             f"mass: wet {vessel['wet_mass_kg']:.3f} kg, "
