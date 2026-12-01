@@ -90,6 +90,28 @@ class ParityProbeHelperTests(unittest.TestCase):
         )
         self.assertIsNone(summary["main_engine_fuel_delta_ratio"])
 
+    def test_contact_case_is_summarized_without_actuator_fields(self):
+        report = {
+            "cases": {
+                "contact_freefall": {
+                    "kind": "contact",
+                    "status_match": True,
+                    "terminal": {
+                        "ksp_status": "crash",
+                        "sim_status": "crash",
+                        "step": 55,
+                        "episode_time_delta_s": 0.09,
+                    },
+                    "landing_error_delta_m": 0.025,
+                    "touchdown_speed_delta_m_s": 16.4,
+                }
+            }
+        }
+        summary = PARITY._summarize(report)["contact_freefall"]
+        self.assertTrue(summary["status_match"])
+        self.assertEqual(summary["terminal_step"], 55)
+        self.assertAlmostEqual(summary["touchdown_speed_delta_m_s"], 16.4)
+
     def test_joint_delta_error_reports_engine_delay_fraction(self):
         start = np.zeros(14, dtype=np.float64)
         ksp_end = np.zeros(14, dtype=np.float64)

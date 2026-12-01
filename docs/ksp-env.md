@@ -155,6 +155,13 @@ both sides from the observed KSP state and does not attempt exact KSP reset
 reproduction. The latest measurements and variability are recorded in
 [`validation.md`](validation.md).
 
+`--case contact` runs a separate free-fall contact check from the base save:
+both KSP and `LanderEnv` use zero throttle until each reports a terminal
+contact outcome, then the probe compares terminal status, step, elapsed time,
+landing error and touchdown speed. This intentionally crashes the base craft;
+the base is reloaded and paused afterwards. It exercises contact semantics,
+not a safe landing.
+
 ## Candidate-scene measurement
 
 `scripts/measure_candidate.py` is a read-only measurement pass for a candidate

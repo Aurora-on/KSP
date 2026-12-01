@@ -9,6 +9,8 @@ reloads the base and leaves the game paused.
 This is an adapter/parity measurement, not a task landing and not a reward or
 training result.  It deliberately starts both sides from the *observed* KSP
 state; exact reproduction of a requested KSP state is not attempted.
+``--case contact`` runs a separate free-fall contact check and intentionally
+crashes the base craft before restoring it.
 
 Example:
     .venv/bin/python scripts/probe_parity.py --execute \
@@ -399,6 +401,210 @@ def _run_case(
     }
 
 
+def _run_contact_case(
+    env: KSPEnv, sim_config: SimConfig, base_save: str, max_steps: int
+) -> dict[str, Any]:
+    """Compare free-fall contact from the configured base with the simulator.
+
+    This intentionally uses the base state and zero throttle; it is a contact
+    semantics check, not a safe-landing attempt.  The base is reloaded by the
+    caller's final restore path.
+    """
+
+    from mun_lander.env import LanderEnv
+
+    reset_observation, reset_info = env.reset(save_name=base_save)
+    availability = _availability(env)
+    if reset_observation.position_m[2] <= 0.0:
+        return {
+            "kind": "contact",
+            "case": "contact_freefall",
+            "skipped": "base starts on or below the surface",
+            "reset": {
+                "save_name": reset_info.save_name,
+                "mode": reset_info.mode,
+                "vessel_name": reset_info.vessel_name,
+            },
+            "availability": availability,
+        }
+
+    ksp_trace: list[dict[str, Any]] = []
+    sim_trace: list[dict[str, Any]] = []
+    last_ksp: dict[str, Any] | None = None
+    last_sim: dict[str, Any] | None = None
+    ksp_terminal: dict[str, Any] | None = None
+    sim_terminal: dict[str, Any] | None = None
+    ksp_done = False
+    sim_done = False
+    max_steps = max(1, max_steps)
+
+    with env.control_session():
+        start = env.observe()
+        sim = LanderEnv(config=sim_config)
+        _, sim_info = sim.reset(
+            options={"initial_state": _state_from_observation(start)}
+        )
+        for index in range(max_steps):
+            if not ksp_done:
+                result = env.step(Action())
+                ksp_info = {
+                    "status": result.info.get("status"),
+                    "episode_time_s": result.info.get("episode_time_s"),
+                    "contact": result.info.get("contact"),
+                    "stable_time_s": result.info.get("stable_time_s"),
+                    "touchdown_count": result.info.get("touchdown_count"),
+                    "vessel_destroyed": result.info.get("vessel_destroyed"),
+                    "observation_stale": result.info.get("observation_stale"),
+                    "surface_altitude_m": result.info.get("surface_altitude_m"),
+                    "vertical_speed_m_s": result.info.get("vertical_speed_m_s"),
+                    "landing_error_m": result.info.get("landing_error_m"),
+                    "touchdown": result.info.get("touchdown"),
+                    "terminated": result.terminated,
+                    "truncated": result.truncated,
+                }
+                ksp_trace.append(
+                    {
+                        "step": index,
+                        "ut_s": result.info.get("ut_end_s"),
+                        "observation": _vector(result.observation.as_vector()),
+                        "status": ksp_info["status"],
+                        "contact": ksp_info["contact"],
+                        "stable_time_s": ksp_info["stable_time_s"],
+                        "touchdown_count": ksp_info["touchdown_count"],
+                        "landing_error_m": ksp_info["landing_error_m"],
+                        "touchdown": ksp_info["touchdown"],
+                        "terminated": result.terminated,
+                        "truncated": result.truncated,
+                        "vessel_destroyed": ksp_info["vessel_destroyed"],
+                    }
+                )
+                last_ksp = ksp_info
+                ksp_done = bool(result.terminated or result.truncated)
+                if ksp_done:
+                    ksp_terminal = {
+                        "step": index,
+                        "status": ksp_info["status"],
+                        "episode_time_s": ksp_info["episode_time_s"],
+                        "terminated": bool(result.terminated),
+                        "truncated": bool(result.truncated),
+                    }
+
+            if not sim_done:
+                sim_observation, _, sim_terminated, sim_truncated, sim_info = sim.step(
+                    np.zeros(4, dtype=np.float64)
+                )
+                last_sim = {
+                    "status": sim_info.get("status"),
+                    "contact": sim_info.get("contact"),
+                    "stable_time_s": sim_info.get("stable_time_s"),
+                    "touchdown_count": sim_info.get("touchdown_count"),
+                    "landing_error_m": sim_info.get("landing_error"),
+                    "touchdown": sim_info.get("touchdown"),
+                    "time_s": sim_info.get("time"),
+                    "terminated": bool(sim_terminated),
+                    "truncated": bool(sim_truncated),
+                }
+                sim_trace.append(
+                    {
+                        "step": index,
+                        "time_s": float(sim_info.get("time", 0.0)),
+                        "observation": _vector(sim_observation),
+                        "status": sim_info.get("status"),
+                        "contact": sim_info.get("contact"),
+                        "stable_time_s": sim_info.get("stable_time_s"),
+                        "touchdown_count": sim_info.get("touchdown_count"),
+                        "landing_error_m": sim_info.get("landing_error"),
+                        "touchdown": sim_info.get("touchdown"),
+                    }
+                )
+                sim_done = bool(sim_terminated or sim_truncated)
+                if sim_done:
+                    sim_terminal = {
+                        "step": index,
+                        "status": sim_info.get("status"),
+                        "episode_time_s": sim_info.get("time"),
+                        "terminated": bool(sim_terminated),
+                        "truncated": bool(sim_truncated),
+                    }
+
+            if ksp_done and sim_done:
+                break
+        else:
+            pass
+
+    assert last_ksp is not None and last_sim is not None
+    ksp_touchdown = last_ksp.get("touchdown")
+    sim_touchdown = last_sim.get("touchdown")
+    touchdown_speed_delta = None
+    if ksp_touchdown and sim_touchdown:
+        touchdown_speed_delta = abs(
+            float(ksp_touchdown.get("speed_m_s", 0.0))
+            - float(sim_touchdown.get("speed", 0.0))
+        )
+    landing_error_delta = None
+    if (
+        last_ksp.get("landing_error_m") is not None
+        and last_sim.get("landing_error_m") is not None
+    ):
+        landing_error_delta = abs(
+            float(last_ksp["landing_error_m"])
+            - float(last_sim["landing_error_m"])
+        )
+
+    ksp_elapsed = (
+        float(ksp_terminal["episode_time_s"])
+        if ksp_terminal is not None and ksp_terminal.get("episode_time_s") is not None
+        else None
+    )
+    sim_elapsed = (
+        float(sim_terminal["episode_time_s"])
+        if sim_terminal is not None and sim_terminal.get("episode_time_s") is not None
+        else None
+    )
+    step_delta = (
+        abs(int(ksp_terminal["step"]) - int(sim_terminal["step"]))
+        if ksp_terminal is not None and sim_terminal is not None
+        else None
+    )
+    time_delta = (
+        abs(ksp_elapsed - sim_elapsed)
+        if ksp_elapsed is not None and sim_elapsed is not None
+        else None
+    )
+    terminal = {
+        "ksp": ksp_terminal,
+        "sim": sim_terminal,
+        "ksp_status": ksp_terminal["status"] if ksp_terminal else last_ksp["status"],
+        "sim_status": sim_terminal["status"] if sim_terminal else last_sim["status"],
+        "step": max(
+            ksp_terminal["step"] if ksp_terminal else 0,
+            sim_terminal["step"] if sim_terminal else 0,
+        ),
+        "step_delta": step_delta,
+        "episode_time_delta_s": time_delta,
+        "limit_reached": not (ksp_done and sim_done),
+    }
+    return {
+        "kind": "contact",
+        "case": "contact_freefall",
+        "reset": {
+            "save_name": reset_info.save_name,
+            "mode": reset_info.mode,
+            "vessel_name": reset_info.vessel_name,
+        },
+        "availability": availability,
+        "max_steps": max_steps,
+        "terminal": terminal,
+        "ksp_final": last_ksp,
+        "sim_final": last_sim,
+        "status_match": terminal["ksp_status"] == terminal["sim_status"],
+        "landing_error_delta_m": landing_error_delta,
+        "touchdown_speed_delta_m_s": touchdown_speed_delta,
+        "ksp_trace": ksp_trace,
+        "sim_trace": sim_trace,
+    }
+
+
 def _summarize(report: dict[str, Any]) -> dict[str, Any]:
     """Make the headline one-step/short-rollout differences easy to scan."""
 
@@ -406,6 +612,18 @@ def _summarize(report: dict[str, Any]) -> dict[str, Any]:
     for name, case in report.get("cases", {}).items():
         if "skipped" in case:
             summary[name] = {"skipped": case["skipped"]}
+            continue
+        if case.get("kind") == "contact":
+            terminal = case.get("terminal") or {}
+            summary[name] = {
+                "ksp_status": terminal.get("ksp_status"),
+                "sim_status": terminal.get("sim_status"),
+                "status_match": case.get("status_match"),
+                "terminal_step": terminal.get("step"),
+                "episode_time_delta_s": terminal.get("episode_time_delta_s"),
+                "landing_error_delta_m": case.get("landing_error_delta_m"),
+                "touchdown_speed_delta_m_s": case.get("touchdown_speed_delta_m_s"),
+            }
             continue
         final = case["final_error"]
         delta = case["delta"]
@@ -468,9 +686,15 @@ def main() -> int:
     )
     parser.add_argument(
         "--case",
-        choices=("all", "rcs", "engine"),
+        choices=("all", "rcs", "engine", "contact"),
         default="all",
-        help="which actuator case to run",
+        help="actuator cases; use 'contact' for the free-fall contact check",
+    )
+    parser.add_argument(
+        "--contact-steps",
+        type=int,
+        default=150,
+        help="maximum 0.1 s steps for the contact case",
     )
     parser.add_argument(
         "--execute",
@@ -486,6 +710,8 @@ def main() -> int:
         parser.error("--throttle must be in [0, 1]")
     if args.rollout_steps < 1:
         parser.error("--rollout-steps must be positive")
+    if args.contact_steps < 1:
+        parser.error("--contact-steps must be positive")
 
     sim_config = SimConfig.from_json(args.sim_config)
     env = KSPEnv.from_config(args.config)
@@ -566,6 +792,29 @@ def main() -> int:
             actions.append(
                 ("engine_one_interval", (args.throttle, 0.0, 0.0, 0.0), 1, True)
             )
+
+        if args.case == "contact":
+            report["vessel"] = conn.space_center.active_vessel.name
+            report["availability"] = _availability(env)
+            print(f"running contact_freefall (max {args.contact_steps} steps)...")
+            case = _run_contact_case(
+                env, sim_config, base_save, args.contact_steps
+            )
+            report["cases"]["contact_freefall"] = case
+            if "skipped" in case:
+                print(f"  skipped: {case['skipped']}")
+            else:
+                terminal = case["terminal"]
+                print(
+                    f"  terminal: KSP={terminal.get('ksp_status')}, "
+                    f"simulator={terminal.get('sim_status')}, "
+                    f"step={terminal.get('step')}, "
+                    f"time_delta={terminal.get('episode_time_delta_s')}"
+                )
+                print(
+                    f"  landing error delta: {case['landing_error_delta_m']} m; "
+                    f"touchdown speed delta: {case['touchdown_speed_delta_m_s']} m/s"
+                )
 
         first_case = True
         for name, action, steps, require_engine in actions:

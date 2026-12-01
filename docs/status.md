@@ -35,7 +35,9 @@ task contract, decision log or validation record. Follow the
   supplied).
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent
-  one-tick main-engine command delay; agent training is not yet wired to KSP.
+  one-tick main-engine command delay; free-fall contact status agrees, but KSP
+  touchdown-event telemetry is not yet stable enough for reward integration.
+  Agent training is not yet wired to KSP.
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 
