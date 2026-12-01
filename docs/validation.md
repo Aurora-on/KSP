@@ -25,6 +25,26 @@ This is a pilot, not the final fixed bank: the full seed/count/split decision
 and persisted evaluation bank remain open. `initial_state_ready` and
 `reset_step_validated` stay `false`.
 
+## 2026-12-01 — Task-profile episode mechanics
+
+`scripts/probe_task_episode.py` was used against the frozen task profile to
+check 10 Hz episode mechanics, not landing quality.
+
+- Zero action: `56` recorded steps, `5` physics ticks per step, `0.100 s`
+  measured UT delta for every step. The craft reached `crash` at step `55`
+  (`5.62 s`) with first-touch speed `19.76 m/s`; no main fuel was consumed.
+- Simulator `ScriptedController` as an external test policy: `266` steps,
+  `5` physics ticks per step, `0.100 s` UT delta for every step. It reached
+  `crash` at step `265` (`26.62 s`). The first touchdown was low-speed
+  (`0.419 m/s`, tilt `0.308°`, angular speed `0.0068 rad/s`) but the episode
+  ended `crash` with final tilt `3.02°`; no safe-landing claim is made.
+  `vessel_destroyed=false` and `observation_stale=false`.
+
+Both runs restored the Apollo base and left the game paused. These results
+verify task-profile reset/step timing and terminal plumbing. They do not
+validate a safe landing or damage semantics. The scripted-controller crash is a
+test-policy outcome, not a controller or task acceptance result.
+
 ## 2026-12-01 — Apollo simulator/KSP parity probe
 
 `scripts/probe_parity.py` was run three times against the Apollo-like base

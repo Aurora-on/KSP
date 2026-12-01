@@ -41,7 +41,7 @@ KSP 数值来自 2026-11-30 的可逆控制探针，用于候选比较，不是�
 - [x] **验证低空 debug 快照创建**：`KSPEnv.create_initial_save` 在 `can_save=False` 时成功保存并回读 10.05 m 快照，固定 body→task 旋转后 task 倾角 0.0014°；零油门触地被识别为 crash。这是 synthetic 测试，不改变任务 ready 标记。
 - [ ] **reset 验收**：observed state 落在冻结初态包络内，记录 requested/observed 残差、实际 UT、存档名和哈希；不要求精确复现 requested。首轮 benchmark 显示命名存档约 5.7 s/次且重复性较好，当前内存 Debug reset 约 6.5 s/次且修正后约 25.9 s/次，暂不替换存档路径。
 - [x] **实现按控制周期步进**。任务 `step` 按游戏 UT 保持动作，保存实际间隔与逐帧原始采样。连续决策使用 `control_session()` 在两次动作之间暂停物理推进，单帧探测使用 `step_tick`。[适配器接口](ksp-env.md#stepping-by-game-time)
-- [ ] **在 KSP 验收任务级 10 Hz 步进**。用选定的下降存档核对每步的起止 UT、物理帧间隔和原始采样；测试快照已通过 10 Hz 机械检查。
+- [ ] **在 KSP 验收任务级 10 Hz 步进**。Apollo task profile 的 zero-action 和 scripted 测试都已逐步测得 `0.1 s` UT delta / 5 physics ticks；仍需完整安全着陆、contact/damage 和稳定窗口验收。
 - [x] **实现临时回合判定**。基于 unclamped clearance 穿零的触地、最后一个 airborne 样本、稳定窗口、坠毁、超时和燃料耗尽已实现；`Vessel.situation` 和 grounded legs 作为确认。部件损坏、越界和 live 安全触地标定待完成。基础设施错误单独记录。状态名和 `info` 字段与模拟器一致。
 - [ ] **奖励与 Gymnasium 封装**：输出与模拟器相同的 14 维观测、4 维动作和奖励项。
 - [ ] **脚本控制器在 KSP 上按冻结的任务完成着陆**（[开发顺序](roadmap.md) 第 2 步的验收条件）。

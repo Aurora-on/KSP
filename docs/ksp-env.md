@@ -181,6 +181,24 @@ episode detector now retains the unclamped
 non-positive sample, and records the last airborne sample as the pre-impact
 state. Situation and leg grounding are confirmation, not the primary trigger.
 
+## Task-profile episode probe
+
+`scripts/probe_task_episode.py` runs the frozen task profile end to end without
+simulator physics. It records reset metadata, every 10 Hz step's measured UT
+delta and tick count, clearance, fuel, status and terminal flags. `--execute`
+is required; `--policy zero` is the mechanical baseline and `--policy scripted`
+uses the simulator's external `ScriptedController` as a test policy, not an
+autopilot inside the environment.
+
+```sh
+.venv/bin/python scripts/probe_task_episode.py --execute   --policy zero --output reports/task-episode-zero.json
+.venv/bin/python scripts/probe_task_episode.py --execute   --policy scripted --output reports/task-episode-scripted.json
+```
+
+The script reloads the Apollo base and leaves the game paused after each run.
+It is an adapter mechanics test, not a safe-landing or training result. The
+latest timing and outcomes are in [`validation.md`](validation.md).
+
 ## Candidate-scene measurement
 
 `scripts/measure_candidate.py` is a read-only measurement pass for a candidate

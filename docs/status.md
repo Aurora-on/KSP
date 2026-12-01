@@ -36,6 +36,9 @@ task contract, decision log or validation record. Follow the
 - A thin `KSPGymEnv` exposes the adapter through Gymnasium's five-tuple API;
   KSP reward remains undefined (`reward_defined=false` unless a callback is
   supplied).
+- A task-profile zero-action episode and an external ScriptedController
+  episode each held `0.1 s` UT and five physics ticks per step. Both terminated
+  `crash`; the scripted test policy did not produce a safe landing.
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent
   one-tick main-engine command delay; free-fall contact status agrees. The
@@ -55,8 +58,8 @@ task contract, decision log or validation record. Follow the
   delay remain calibration data.
 - Full reset acceptance under the declared initial-state envelope, plus a fixed
   held-out bank; the five-state pilot is not the final bank.
-- KSP 10 Hz task step/contact validation and safe landing under the frozen
-  contract.
+- KSP 10 Hz terminal plumbing is verified; low-speed safe landing, damage
+  semantics and the 5 s stability window remain open.
 
 Work items and dependencies: [todo.md](todo.md)  
 Development order: [roadmap.md](roadmap.md)
