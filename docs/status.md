@@ -60,7 +60,9 @@ task contract, decision log or validation record. Follow the
   delay remain calibration data.
 - Full reset acceptance under the declared initial-state envelope, plus a fixed
   held-out bank; the five-state pilot is not the final bank. Low-altitude
-  `Debug` injection on Apollo currently yields a zero-mass vessel.
+  `Debug.set_position` on Apollo (5–20 m) currently yields a zero-mass vessel;
+  kRPC 0.7.0 implements it via game orbit teleport and upstream has no
+  low-altitude regression test.
 - KSP 10 Hz terminal plumbing is verified; low-speed safe landing, damage
   semantics, the 5 s stability window and pre-impact versus post-contact
   angular-safety semantics remain open.

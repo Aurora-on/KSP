@@ -33,9 +33,28 @@ left the active Apollo-like vessel with mass `0.0 kg` and no readable
 LiquidFuel/Oxidizer resources; `observe()` then raised `VesselError`. A
 `create_initial_save(..., position_m=(0, 0, 2))` attempt failed the same way.
 The task-profile runtime pilot at `80–120 m` succeeded, so this is a
-low-altitude reset limitation, not a general reset failure. It blocks the
-low-altitude-drop approach to safe-landing testing; the scripted episode used
-the normal base descent instead. The cause is not yet diagnosed.
+low-altitude reset limitation, not a general reset failure.
+
+The failure was isolated to kRPC `Debug.set_position` itself: starting from the
+intact Apollo base, a direct `set_position` call at `20 m` changed the active
+vessel from `4858.5 kg` with resources to `0.0 kg` with no resources before
+`set_velocity` or any adapter call ran. The vessel name and loaded state
+remained, but its parts were gone. The low-altitude-drop approach is therefore
+blocked; the scripted episode used the normal base descent instead.
+
+kRPC 0.7.0 documents `Debug.set_position` as moving the active vessel while
+leaving its velocity unchanged and as the inverse of `Vessel.position`; it does
+not document a low-altitude restriction. The 0.7.0 source implements it by
+building a state-vector orbit and calling the game's `SetShipOrbit`, then
+waiting for the vessel to unpack; `SetLanded` is a separate surface operation
+that explicitly sets the landed situation. The upstream Debug tests exercise
+`set_position` only from a 100 km circular orbit and exercise `set_landed`, not
+low-altitude `set_position`. The upstream issue tracker was searched: #145 and
+#799 are teleport/position feature requests, #752 documents physics-range
+position errors, and #352 documents an older landing-telemetry limitation;
+no issue specifically describing low-altitude `set_position` destroying parts
+was found. This points to an untested KSP orbit-teleport boundary rather than a
+kRPC transport bug; the exact KSP mechanism is not yet proven.
 
 ## 2026-12-01 — Task-profile episode mechanics
 

@@ -459,15 +459,22 @@ evaluation, not task-level landing validation.
 
 `reset(save_name=...)` loads a named save, waits for `game_state_loads` to
 advance, requires the Flight scene, and returns `(Observation, ResetInfo)`.
-No save name has been chosen yet, so it must be supplied explicitly.
-Loading does not depend on `SpaceCenter.can_save`; that flag only describes
-whether the current game state can be saved. Low-altitude saves remain
-loadable even when `can_save` is false.
+The nominal task profile records the Apollo-like save; callers may still pass a
+save explicitly for adapter tests. Loading does not depend on
+`SpaceCenter.can_save`; that flag only describes whether the current game state
+can be saved. Low-altitude saves remain loadable even when `can_save` is false.
 
 ### Debug snapshot creation
 
 `create_initial_save(...)` creates a named low-altitude save with a debug-set
-state:
+state. The kRPC 0.7.0 `Debug.set_position` implementation goes through the
+game's state-vector orbit teleport. A direct call at `20 m` above the Apollo
+target destroyed the vessel's parts (mass became `0 kg`, resources empty),
+while the `80–120 m` runtime reset path worked. Upstream documentation does not
+state a low-altitude restriction and its Debug tests cover `set_position` only
+from a `100 km` orbit. Treat low-altitude Debug injection as untested and
+unsupported until the boundary is characterized; prefer a saved descent
+snapshot or the normal base descent for near-surface tests.
 
 ```python
 from ksp_env import KSPEnv
