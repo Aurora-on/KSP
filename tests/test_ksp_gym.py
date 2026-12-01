@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import unittest
 
-import numpy as np
+try:
+    import numpy as np
 
-from ksp_env import Action, InitialState, KSPGymEnv, Observation, ResetInfo, StepResult
+    from ksp_env import Action, InitialState, KSPGymEnv, Observation, ResetInfo, StepResult
+except ImportError as exc:  # diagnostic-rules intentionally has no NumPy/Gymnasium
+    raise unittest.SkipTest(f"KSP Gymnasium wrapper dependencies unavailable: {exc}") from exc
 
 
 class _FakeAdapter:
