@@ -50,6 +50,7 @@ The adapter must reuse kRPC instead of reimplementing its transport or math.
 | Physics-tick stepping | `KRPC.hold_tick/next_tick/release_tick` |
 | Debug snapshot setup | `Debug.set_position/set_velocity/set_direction/set_angular_velocity/fill_all_resources` |
 | Landing state | `Vessel.situation` (`landed`, `splashed`, …), `Flight.surface_altitude` |
+| Leg contact | `Leg.is_grounded` and `Leg.state` (kRPC 0.7.0; no `ContactPosition`/`Load`) |
 | Scenario/OOD helpers | `Debug.gravity_multiplier`, `Debug.set_*`, `Engine.thrust_limit` |
 
 `AutoPilot` is deliberately not used: it would hide an inner-loop controller
@@ -161,6 +162,14 @@ contact outcome, then the probe compares terminal status, step, elapsed time,
 landing error and touchdown speed. This intentionally crashes the base craft;
 the base is reloaded and paused afterwards. It exercises contact semantics,
 not a safe landing.
+
+The raw 0.02 s trace shows that `Vessel.situation` and `Leg.is_grounded` are
+post-physics KSP signals: they can remain airborne through the first clearance
+crossing and switch after the collision has reversed the velocity. kRPC 0.7.0
+passes those KSP values through directly, so the lag is not a transport cache.
+The adapter also clamps contact-patch clearance to zero; a contact detector
+that needs the true crossing must retain the unclamped
+`Flight.surface_altitude - contact_offset` value.
 
 ## Candidate-scene measurement
 

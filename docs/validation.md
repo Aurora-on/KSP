@@ -59,6 +59,45 @@ post-impact state on some ticks, so reward/termination integration must not use
 that event without validation. The free-fall probe intentionally crashes the
 base craft and restores the base and pause state afterwards.
 
+### kRPC contact-interface check
+
+The installed kRPC 0.7.0 service is a direct pass-through, not a queue or a
+filtered observation stream:
+
+- `Vessel.Situation` returns `InternalVessel.situation` directly.
+- `Leg.IsGrounded` returns `ModuleWheelBase.isGrounded` directly.
+- `Flight.SurfaceAltitude` is read from the KSP flight state; `next_tick()`
+  returns the state at the fixed physics-tick boundary.
+- The current 0.7.0 client exposes leg `is_grounded` and `state`; it does not
+  expose `Leg.ContactPosition`, `Leg.Load` or `Leg.ImpactTolerance`. Even the
+  direct leg flag is a post-physics signal.
+
+A 0.02 s tick trace from the free-fall case makes the ordering explicit. The
+clearance is `Flight.surface_altitude - contact_clearance_offset`; the adapter's
+14-wide observation clamps it to zero.
+
+| UT | unclamped clearance | vertical speed | situation | grounded legs |
+| --- | --- | --- | --- | --- |
+| `411.58` | `+0.785 m` | `-19.698 m/s` | `sub_orbital` | `0` |
+| `411.60` | `+0.371 m` | `-19.730 m/s` | `sub_orbital` | `0` |
+| `411.62` | `-0.005 m` | `-19.762 m/s` | `sub_orbital` | `0` |
+| `411.64` | `-0.400 m` | `-19.789 m/s` | `sub_orbital` | `0` |
+| `411.66` | `-0.022 m` | `+3.179 m/s` | `landed` | `3` |
+
+The clearance crosses zero at `411.62`, while KSP reports `landed` and grounded
+legs only at `411.66`, after the collision has already reversed the vertical
+velocity. The correct touchdown speed in this run came from the last still
+airborne sample at `411.64`; when the KSP state update happens one tick later,
+the same event logic can instead use a post-impact sample. This is a KSP
+collision/state-update ordering limitation exposed through the interface, not
+a kRPC caching or serialization bug. The adapter also amplifies it by using
+`Vessel.situation` as the only contact source and by clamping clearance to zero
+before the event logic sees it.
+
+The follow-up fix should detect the unclamped clearance crossing (with the last
+airborne sample retained) and use leg/situation state only as a secondary
+confirmation. That change remains pending; it is not part of this measurement.
+
 No KSP training or policy evaluation was run.
 
 ## 2026-12-01 — KSP Gymnasium wrapper smoke test

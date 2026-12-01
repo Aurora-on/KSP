@@ -231,6 +231,25 @@ def _sample_summary(sample: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _contact_tick_summary(sample: dict[str, Any]) -> dict[str, Any]:
+    """Keep the raw pre-impact/contact signals from one 0.02 s tick."""
+
+    surface_altitude = float(sample["surface_altitude_m"])
+    offset = float(sample.get("contact_clearance_offset_m", 0.0))
+    return {
+        "ut_s": float(sample["ut_s"]),
+        "situation": sample["situation"],
+        "surface_altitude_m": surface_altitude,
+        "contact_clearance_offset_m": offset,
+        "unclamped_clearance_m": surface_altitude - offset,
+        "position_m": _vector(sample["position_m"]),
+        "velocity_m_s": _vector(sample["velocity_m_s"]),
+        "vertical_speed_m_s": float(sample["velocity_m_s"][2]),
+        "grounded_legs": int(sample["grounded_legs"]),
+        "broken_legs": int(sample["broken_legs"]),
+    }
+
+
 def _availability(env: KSPEnv) -> dict[str, Any]:
     vessel = env.connection.space_center.active_vessel
     return {
@@ -429,6 +448,7 @@ def _run_contact_case(
         }
 
     ksp_trace: list[dict[str, Any]] = []
+    ksp_tick_trace: list[dict[str, Any]] = []
     sim_trace: list[dict[str, Any]] = []
     last_ksp: dict[str, Any] | None = None
     last_sim: dict[str, Any] | None = None
@@ -478,6 +498,14 @@ def _run_contact_case(
                         "vessel_destroyed": ksp_info["vessel_destroyed"],
                     }
                 )
+                for sample in result.info.get("tick_samples") or ():
+                    if (
+                        ksp_tick_trace
+                        and float(sample["ut_s"])
+                        <= float(ksp_tick_trace[-1]["ut_s"]) + 1e-12
+                    ):
+                        continue
+                    ksp_tick_trace.append(_contact_tick_summary(sample))
                 last_ksp = ksp_info
                 ksp_done = bool(result.terminated or result.truncated)
                 if ksp_done:
@@ -601,6 +629,7 @@ def _run_contact_case(
         "landing_error_delta_m": landing_error_delta,
         "touchdown_speed_delta_m_s": touchdown_speed_delta,
         "ksp_trace": ksp_trace,
+        "ksp_tick_trace": ksp_tick_trace,
         "sim_trace": sim_trace,
     }
 

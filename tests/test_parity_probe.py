@@ -90,6 +90,22 @@ class ParityProbeHelperTests(unittest.TestCase):
         )
         self.assertIsNone(summary["main_engine_fuel_delta_ratio"])
 
+    def test_contact_tick_preserves_unclamped_clearance(self):
+        sample = {
+            "ut_s": 411.66,
+            "situation": "landed",
+            "surface_altitude_m": 0.971,
+            "contact_clearance_offset_m": 1.316,
+            "position_m": [0.0, 0.0, 0.0],
+            "velocity_m_s": [0.0, 0.0, 3.4],
+            "grounded_legs": 3,
+            "broken_legs": 0,
+        }
+        tick = PARITY._contact_tick_summary(sample)
+        self.assertAlmostEqual(tick["unclamped_clearance_m"], 0.971 - 1.316)
+        self.assertEqual(tick["grounded_legs"], 3)
+        self.assertAlmostEqual(tick["vertical_speed_m_s"], 3.4)
+
     def test_contact_case_is_summarized_without_actuator_fields(self):
         report = {
             "cases": {

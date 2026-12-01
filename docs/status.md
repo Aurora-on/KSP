@@ -36,7 +36,9 @@ task contract, decision log or validation record. Follow the
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent
   one-tick main-engine command delay; free-fall contact status agrees, but KSP
-  touchdown-event telemetry is not yet stable enough for reward integration.
+  `situation`/leg telemetry is a post-collision signal and touchdown-event
+  sampling is not yet stable enough for reward integration. The adapter also
+  clips contact clearance to zero, so the unclamped-crossing fix is pending.
   Agent training is not yet wired to KSP.
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
