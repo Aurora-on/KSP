@@ -2,6 +2,25 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-01 — Frozen Apollo world-model evaluation
+
+The simulator generated 200 training, 50 development, 50 held-out and 400 policy-prefill episodes. Only the development split selected the S1 checkpoint (update 15,000 of 22,500, seed 31). The 50 held-out episodes contained 12 safe landings, 30 crashes, seven timeouts and one boundary exit. The held-out data and selected weights have SHA-256 digests recorded in the evaluation output. The shared policy validation and test starts use separate seed namespaces.
+
+| Original S1 gate | Apollo held-out result |
+| --- | --- |
+| W1 all-altitude motion | Failed. One- and five-step horizons passed. At 15 steps, position was 0.349 m, velocity 0.463 m/s and tilt 1.069° against limits 0.5 m, 0.2 m/s and 1°. At 32 steps, velocity was 0.908 m/s against 0.833 m/s. |
+| W2 near-ground motion | Passed. At 15 steps, mean velocity error was 0.079 m/s and tilt error was 0.232° for endpoints below 10 m. The other 9,112 endpoints averaged 0.818 m/s velocity error. |
+| W4 terminal-event probability | Passed on 48/50 episodes (29/30 crashes, 11/12 safe landings, 7/7 timeouts and 1/1 boundary exit). |
+| W5 terminal-window return | Passed on 46/50 episodes. |
+
+The Apollo model failed the combined S1 criterion. The separately requested policy runs use this same frozen starting model for all three seeds. [Held-out evaluation entry point](../agent/scripts/evaluate_apollo.py)
+
+## 2026-12-01 — Four-arm frozen-replay rehearsal
+
+Each of seeds 31, 32 and 33 ran all four pretraining × imagination combinations on one frozen Mock collection (freeze SHA-256 `077cc2905809c58b27093e25b539b3ae8d6215be6373aeacbfef411f971b44da`). All arms had the same 1,378 usable target transitions. The counter charged 1,379, including the step from an intentionally interrupted attempt. Each arm ran eight target actor, value and world-model updates. Only C and D received the 1,353 source transitions and 16 updates each for pretraining the actor and world model. B and D used 2,048 imagined transitions per run. Every arm reported zero real KSP interactions.
+
+None reached 80% validation safety at these rehearsal budgets. Each selected checkpoint had 0/3 safe landings on its fixed Mock test panel. Reloading the twelve checkpoints reproduced all 36 test outcomes and interaction counts. The Mock delay was one 100 ms control interval. The separate Apollo policy study models a 20 ms physics tick. [Rehearsal commands, optimizer paths and budgets](../agent/docs/OFFLINE_COMPARISON.md)
+
 ## 2026-12-01 — Apollo scripted baseline on 100 fixed simulator starts
 
 The scripted controller landed safely inside 5 m on all 100 fixed test starts (seed 2026, manifest `49b5b8a90e38eb6895d02a2581f0b8132c6b1b851879a82b511acc5ad0645ba4`). First-touch speed averaged 0.657 m/s and reached 0.837 m/s at its maximum. Mean landing error was 1.285 m. The mean main and RCS consumption was 75.309 and 1.514 kg. On 10 starts, zero control produced 10 crashes and random control produced eight crashes and two boundary exits. The scripted controller also landed safely in target on 90/90 independent engineering sweep episodes. [Reproduce the baseline and see the sweep scope](../simulator/docs/VALIDATION.md)
