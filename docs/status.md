@@ -33,6 +33,9 @@ task contract, decision log or validation record. Follow the
 - A thin `KSPGymEnv` exposes the adapter through Gymnasium's five-tuple API;
   KSP reward remains undefined (`reward_defined=false` unless a callback is
   supplied).
+- `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
+  observed state. Initial runs found RCS startup/quantization and a consistent
+  one-tick main-engine command delay; agent training is not yet wired to KSP.
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 

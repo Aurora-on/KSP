@@ -129,6 +129,32 @@ The script writes a compact `summary` with the detected task axis, gain,
 mass flow and throttle delay. These values are candidate measurements; the
 final craft and control configuration still need confirmation.
 
+## Simulator/KSP parity probe
+
+`scripts/probe_parity.py` compares the source simulator with the live adapter
+from the same observed start state. It is read-only by default;
+`--execute` loads the named base save, advances one zero-action warm-up tick,
+runs matched RCS and main-engine cases, and then reloads the base and pauses.
+
+```sh
+.venv/bin/python scripts/probe_parity.py --execute \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
+  --output reports/apollo-parity.json
+```
+
+The script overrides the adapter-test profile's `task` to `powered_descent`
+so each case uses the simulator's `0.1 s` control interval; it does not edit
+the repository configuration. Each case records the final 14-wide error, a
+per-tick KSP/simulator trace, the dominant angular-response ratio, the first
+nonzero response tick, and the engine fuel/vertical-velocity ratios. A
+`0.5 s` RCS rollout is included because a single `0.1 s` KSP step is dominated
+by control startup and tick quantization.
+
+This is an adapter parity measurement, not a task landing result. It starts
+both sides from the observed KSP state and does not attempt exact KSP reset
+reproduction. The latest measurements and variability are recorded in
+[`validation.md`](validation.md).
+
 ## Candidate-scene measurement
 
 `scripts/measure_candidate.py` is a read-only measurement pass for a candidate

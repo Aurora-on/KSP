@@ -2,6 +2,50 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-01 — Apollo simulator/KSP parity probe
+
+`scripts/probe_parity.py` was run three times against the Apollo-like base
+`Mun landing-apollo-candidate-140p5-100m-legs` with
+`simulator/configs/apollo.json` and the `ksp_mun_test` adapter profile. Each
+case started from the observed KSP state, advanced one zero-action warm-up
+tick, then applied the same action to KSP and the simulator. The base was
+reloaded and left paused after every run.
+
+The probe is an adapter measurement, not a task landing or training result.
+The observed final-state differences over three runs were:
+
+| Case | Position error | Velocity error | Angular-velocity error | Dominant angular ratio |
+| --- | --- | --- | --- | --- |
+| RCS, one `0.1 s` interval | `1.3–17.9 mm` | `6.5–9.1 mm/s` | `2.0–10.9 mrad/s` | `0.45–0.90` |
+| RCS, `0.5 s` rollout | `8.6–21.4 mm` | `48.0–50.9 mm/s` | `3.6–7.3 mrad/s` | `0.98–1.07` |
+| Engine, one `0.1 s` interval | `3.8–15.4 mm` | `44.72–44.73 mm/s` | `1.43–1.46 mrad/s` | n/a |
+
+The RCS response onset varied from one to three physics ticks after the
+command; the single-interval ratio therefore has a large startup component and
+is not a stable actuator-gain estimate. The longer RCS rollout is the more
+useful comparison, but it still varied by roughly ±5% around the simulator
+response. A small task-frame cross-axis response was present in KSP and absent
+from the simulator.
+
+The main-engine interval was consistent across runs: KSP consumed
+`0.2838 kg` of main propellant while the simulator consumed `0.3547 kg`, a
+ratio of `0.800`, consistent with a one-physics-tick throttle delay. The KSP
+vertical-velocity change over the interval was `0.0393 m/s` versus
+`0.0840 m/s` in the simulator (`0.468` ratio), and the final fuel error was
+`0.0709 kg`. This is not an engine-thrust calibration result by itself; it
+shows that the current simulator has no equivalent command delay.
+
+The command used was:
+
+```sh
+.venv/bin/python scripts/probe_parity.py --execute \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
+  --output reports/apollo-parity.json
+```
+
+Contact/touchdown parity and the KSP reward contract were not exercised. No
+KSP training or policy evaluation was run.
+
 ## 2026-12-01 — KSP Gymnasium wrapper smoke test
 
 `KSPGymEnv` was exercised against the live `Mun landing 1` adapter save. Its
