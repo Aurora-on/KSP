@@ -18,12 +18,17 @@ ksp_env/
 ├── __init__.py       # public exports
 ├── contracts.py      # Observation, Action, StepResult, errors, config
 ├── env.py            # KSPEnv: connect / reset / step / close
-└── initial_states.py # frozen KSP initial-state sampler
+├── episode.py        # contact samples and episode state machine
+├── frames.py         # KSP/task frame reflections
+├── geometry.py       # vectors and quaternions
+├── gym_env.py        # lazy KSPGymEnv Gymnasium wrapper
+└── initial_states.py # frozen KSP initial-state sampler and envelope
 ```
 
-The package has no mandatory NumPy, Gymnasium or PyTorch import. kRPC is
-imported lazily inside `connect()` and `apply_action()` so offline tests and CI
-do not need the game.
+The package has no mandatory NumPy, Gymnasium or PyTorch import; `KSPGymEnv`
+loads its Gymnasium/NumPy dependencies only when accessed. kRPC is imported
+lazily inside `connect()` and `apply_action()` so offline tests and CI do not
+need the game.
 
 ## kRPC reuse map
 
