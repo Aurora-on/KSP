@@ -243,7 +243,7 @@ the episode start. Exact reproduction is not a supported acceptance criterion.
 ## Public API
 
 ```python
-from ksp_env import InitialState, KSPEnv, Action
+from ksp_env import InitialState, KSPEnv, Action, KSPGymEnv
 
 env = KSPEnv.from_config()          # does not connect
 env.connect()
@@ -256,9 +256,23 @@ try:
     # observation, info = env.reset(
     #     save_name="base-save", initial_state=initial_state
     # )
+
+    gym_env = KSPGymEnv(env)            # thin Gymnasium view
+    observation, info = gym_env.reset(
+        options={"save_name": "base-save", "initial_state": state}
+    )
+    observation, reward, terminated, truncated, info = gym_env.step(
+        [0.2, 0.0, 0.0, 0.0]            # [throttle, rcs_x, rcs_y, rcs_z]
+    )
 finally:
     env.close()
 ```
+
+`KSPGymEnv` keeps the raw observation and action vector; it does not add
+normalization or an inner-loop autopilot. The default reward is `0.0` with
+`info["reward_defined"]=false` because the KSP task reward is not frozen. Pass
+`reward_fn=callable(StepResult) -> float` only when the experiment's reward is
+explicitly defined.
 
 `Observation.as_vector()` is the shared 14-wide boundary: position, velocity,
 body-to-target quaternion in `wxyz` order, body angular velocity in rad/s and

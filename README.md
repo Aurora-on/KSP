@@ -18,7 +18,7 @@ World Models for Lunar Landing in Kerbal Space Program
 - 智能体支持模拟器演示采集、回合回放、确定性残差模型拟合、事件与回报诊断、垂直及完整六自由度策略的采集与想象训练、固定清单评估、多种子报告及 RSSM 对照。[安装与使用说明](agent/README.md)
 - [六自由度着陆模拟器](simulator/README.md)：变质量动力学、RCS 姿态控制、Gymnasium 接口、脚本控制器、可复现初态与参数扫描；仓库版稳定窗口为 5 s。
 - KSP 1.12.5 + kRPC 0.7.0 的只读诊断、遥测记录及显式灯光控制测试。
-- `ksp_env/` 支持单帧诊断、按游戏时间保持动作、逐帧触地遥测、临时接触/稳定状态和 debug 低空快照创建；正式任务仍需飞船、clearance/frame 和存档标定。[KSP 环境接口](docs/ksp-env.md)
+- `ksp_env/` 支持单帧诊断、按游戏时间保持动作、逐帧触地遥测、临时接触/稳定状态、debug 低空快照创建和 `KSPGymEnv` Gymnasium 封装；正式任务仍需飞船、clearance/frame 和存档标定。[KSP 环境接口](docs/ksp-env.md)
 - Python 3.12–3.14 环境配置，固定版本的 NumPy、SciPy、Gymnasium、PyTorch、Matplotlib。
 - 完全离线的依赖、CPU/MPS 运算和本地插件文件检查。
 - Mun 任务定性契约：固定重力和平坦站点，随机初始位置/速度/姿态，RCS + 主发动机控制，5 s 稳定性窗口；初态分布、10 Hz 控制、90 s 时限、触地上限和 5 m 靶区已冻结。最终飞船已选定为 Apollo-like；两级着陆器保留为标定历史候选，两者各有一个本地基础快照。clearance/frame、正式存档和 Apollo 物理参数仍待标定，target 坐标已记录。

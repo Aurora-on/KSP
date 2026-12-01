@@ -30,6 +30,9 @@ task contract, decision log or validation record. Follow the
 - Observations now use right-handed ENU, contact-patch clearance and the
   configured KSP body reflection; runtime reset remains best-effort and
   unvalidated.
+- A thin `KSPGymEnv` exposes the adapter through Gymnasium's five-tuple API;
+  KSP reward remains undefined (`reward_defined=false` unless a callback is
+  supplied).
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 

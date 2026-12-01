@@ -27,6 +27,7 @@ from .contracts import (
     require_number,
 )
 from .env import KSPEnv
+from .gym_env import KSPGymEnv
 from .initial_states import (
     InitialState,
     InitialStateCheck,
@@ -45,6 +46,7 @@ __all__ = [
     "KSPConnectionError",
     "KSPEnv",
     "KSPEnvError",
+    "KSPGymEnv",
     "InitialState",
     "InitialStateCheck",
     "InitialStateEnvelope",
