@@ -39,7 +39,9 @@ task contract, decision log or validation record. Follow the
 - A task-profile zero-action episode and an external ScriptedController
   episode each held `0.1 s` UT and five physics ticks per step. Both terminated
   `crash`; the scripted pre-impact touchdown was low-speed, but the post-contact
-  angular sample was `0.527 rad/s`, above the task limit. The pre-impact versus
+  angular sample was `0.527 rad/s`, above the task limit. A fixed low-altitude
+  snapshot path avoids low-level Debug injection and reproduces the same
+  post-contact angular issue (`0.530 rad/s`). The pre-impact versus
   post-contact angular-safety semantics remain open.
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent

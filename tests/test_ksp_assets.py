@@ -35,6 +35,13 @@ class KSPAssetManifestTests(unittest.TestCase):
         self.assertTrue(pilot["runtime_states"])
         self.assertFalse(pilot["fixed_bank_generated"])
 
+    def test_low_altitude_fixture_is_recorded(self):
+        fixture = self.manifest["low_altitude_test"]
+        self.assertEqual(fixture["save_name"], "Mun landing-apollo-low-20m-probe")
+        self.assertLess(fixture["observed_after_load_clearance_m"], 20.0)
+        self.assertLess(fixture["observed_after_load_velocity_m_s"][2], 0.0)
+        self.assertGreater(fixture["observed_after_load_main_engine_fuel_kg"], 0.0)
+
     def test_game_files_are_not_marked_as_tracked(self):
         self.assertFalse(self.manifest["saves_are_committed"])
         self.assertEqual(self.manifest["status"], "local_asset_manifest")

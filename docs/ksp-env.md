@@ -193,6 +193,8 @@ autopilot inside the environment.
 ```sh
 .venv/bin/python scripts/probe_task_episode.py --execute   --policy zero --output reports/task-episode-zero.json
 .venv/bin/python scripts/probe_task_episode.py --execute   --policy scripted --output reports/task-episode-scripted.json
+  # Fixed low-altitude fixture:
+  .venv/bin/python scripts/probe_task_episode.py --execute   --base-save "Mun landing-apollo-low-20m-probe"   --restore-save "Mun landing-apollo-candidate-140p5-100m-legs"   --policy scripted --output reports/task-episode-low-snapshot.json
 ```
 
 The script reloads the Apollo base and leaves the game paused after each run.

@@ -118,6 +118,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/mun_landing.toml")
     parser.add_argument("--base-save")
+    parser.add_argument(
+        "--restore-save",
+        help="save to reload after the episode; defaults to [scenario].save_name",
+    )
     parser.add_argument("--policy", choices=("zero", "scripted"), default="zero")
     parser.add_argument("--max-steps", type=int, default=900)
     parser.add_argument("--record-ticks", action="store_true")
@@ -142,6 +146,7 @@ def main() -> int:
         "paused_before": None,
         "scene": None,
         "base_save": None,
+        "restore_save": None,
         "vessel": None,
         "availability": None,
         "reset": None,
@@ -173,7 +178,17 @@ def main() -> int:
             print("NOT_READY: configure [scenario].save_name or pass --base-save", file=sys.stderr)
             return 2
         base_save = base_save.strip()
+        restore_save = (
+            args.restore_save
+            or env.config.raw.get("scenario", {}).get("save_name")
+        )
+        restore_save = (
+            restore_save.strip()
+            if isinstance(restore_save, str) and restore_save.strip()
+            else base_save
+        )
         report["base_save"] = base_save
+        report["restore_save"] = restore_save
 
         if not args.execute:
             observation = env.observe()
@@ -190,7 +205,7 @@ def main() -> int:
             _write(report, args.output)
             return 0
 
-        observation, reset_info = env.reset()
+        observation, reset_info = env.reset(save_name=base_save)
         report["vessel"] = reset_info.vessel_name
         report["availability"] = _availability(env)
         report["reset"] = {
@@ -277,20 +292,20 @@ def main() -> int:
             f"step={terminal.get('step')}, "
             f"time={terminal.get('episode_time_s')}"
         )
-        report["restored"] = _restore_base(env, base_save)
-        print(f"restored: {base_save}; paused=True")
+        report["restored"] = _restore_base(env, restore_save)
+        print(f"restored: {restore_save}; paused=True")
         _write(report, args.output)
         return 0
     except KeyboardInterrupt:
         return 130
     finally:
         try:
-            if report.get("base_save") and report.get("restored") is None and args.execute:
+            if report.get("restore_save") and report.get("restored") is None and args.execute:
                 try:
-                    report["restored"] = _restore_base(env, report["base_save"])
-                    print(f"restored: {report['base_save']}; paused=True")
+                    report["restored"] = _restore_base(env, report["restore_save"])
+                    print(f"restored: {report['restore_save']}; paused=True")
                 except Exception as exc:
-                    print(f"WARNING: could not restore {report['base_save']!r}: {exc}", file=sys.stderr)
+                    print(f"WARNING: could not restore {report['restore_save']!r}: {exc}", file=sys.stderr)
         finally:
             env.close()
 
