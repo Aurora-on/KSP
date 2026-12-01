@@ -689,6 +689,13 @@ class StepSequencingTests(unittest.TestCase):
                 if replacement is not None:
                     self.assertEqual(replacement.control.throttle, 0.23)
 
+    def test_step_resumes_a_paused_game_at_the_held_tick(self):
+        env, connection = self.make_env(nominal=True)
+        connection.krpc.paused = True
+        result = env.step(Action())
+        self.assertFalse(connection.krpc.paused)
+        self.assertEqual(result.info["physics_ticks"], 5)
+
     def test_control_session_keeps_shared_boundary_between_policy_actions(self):
         env, connection = self.make_env(nominal=True)
         throttle_by_tick = []

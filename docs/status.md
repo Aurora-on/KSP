@@ -42,6 +42,11 @@ task contract, decision log or validation record. Follow the
   low-altitude snapshot both reached `safe_landing`; the touchdown limits are
   now applied to the first pre-impact sample. Post-contact transients and
   recontacts are recorded but do not reclassify that touchdown.
+- `scripts/probe_task_acceptance.py` now runs scripted episodes from sampled
+  runtime initial states. A seed-33, five-state smoke run reached `5/5`
+  `safe_landing` and `5/5` safe-in-target, using two or three reset attempts per
+  state. This is an adapter smoke run, not the final fixed bank or training
+  split.
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent
   one-tick main-engine command delay; free-fall contact status agrees. The
@@ -66,8 +71,9 @@ task contract, decision log or validation record. Follow the
   kRPC 0.7.0 implements it via game orbit teleport and upstream has no
   low-altitude regression test.
 - KSP 10 Hz terminal plumbing and scripted safe landing are verified from the
-  base and a fixed low snapshot. Random-task-distribution landing, damage
-  semantics and policy transfer remain open.
+  base, a fixed low snapshot and a five-state runtime smoke sample. The full
+  runtime/fixed acceptance bank, damage semantics and policy transfer remain
+  open.
 
 Work items and dependencies: [todo.md](todo.md)  
 Development order: [roadmap.md](roadmap.md)

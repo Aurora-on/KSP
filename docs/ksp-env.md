@@ -469,6 +469,11 @@ save explicitly for adapter tests. Loading does not depend on
 `SpaceCenter.can_save`; that flag only describes whether the current game state
 can be saved. Low-altitude saves remain loadable even when `can_save` is false.
 
+A runtime `initial_state` reset leaves the game paused after the Debug writes.
+The next `step` resumes physics only after the tick is held, so the first
+action starts at the reset boundary. Calling `next_tick()` on a paused game
+returns a zero UT delta and raises `TickError`.
+
 ### Debug snapshot creation
 
 `create_initial_save(...)` creates a named low-altitude save with a debug-set

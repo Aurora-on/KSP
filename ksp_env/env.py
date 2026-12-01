@@ -1035,6 +1035,11 @@ class KSPEnv:
                 raise TickError("step exceeded its wall-clock timeout")
             if self._read_ut(conn) != start:
                 raise TickError("tick hold expired before applying action")
+            # A runtime initial-state reset pauses the game after the Debug
+            # writes. Resume only after the tick is held so the first action is
+            # applied at the reset boundary rather than after free drift.
+            if bool(conn.krpc.paused):
+                conn.krpc.paused = False
             self._write_action(vessel, action)
             ut = start
             ticks = 0

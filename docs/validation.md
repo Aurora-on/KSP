@@ -92,9 +92,43 @@ random-task-distribution acceptance run.
 
 Both fixed-snapshot and base runs restored the task base and left the game
 paused. These results verify task-profile reset/step timing, first-touch safety
-and a scripted safe landing. They do not validate the random task distribution,
+and a scripted safe landing. They do not validate the full task distribution,
 damage semantics or policy transfer; the scripted controller is an external
 test policy, not the learned policy.
+
+## 2026-12-01 — Runtime initial-state scripted acceptance smoke
+
+`scripts/probe_task_acceptance.py` samples the frozen `[scenario]` runtime
+distribution, applies each state through the best-effort `KSPEnv.reset`
+path with at most four correction attempts, runs the external
+`ScriptedController`, and restores the Apollo base afterwards. The command
+was:
+
+```sh
+.venv/bin/python scripts/probe_task_acceptance.py --execute \
+  --seed 33 --count 5 --output reports/ksp-runtime-acceptance-seed33.json
+```
+
+All five sampled episodes reached `safe_landing` inside the target. The
+observed starts were `85.2–102.2 m` clearance, `-3.07` to `-6.59 m/s`
+vertical speed, `3.59–10.82°` tilt and `0.0267–0.0448 rad/s` angular speed.
+Runtime reset needed two attempts for three samples and three attempts for two
+samples; there were no reset failures. First-touch pre-impact speed was
+`0.419–0.518 m/s`, tilt `0.467–1.663°` and angular speed
+`0.0037–0.0071 rad/s`. Landing error was `0.282–2.663 m` (mean `1.616 m`),
+mean main fuel used was `71.71 kg`, and no episode reported vessel destruction
+or stale observations. Two episodes recorded a settling recontact but did not
+reclassify the first touchdown.
+
+During this run the runtime reset path exposed a pause-state bug: `Debug`
+initial-state writes leave the game paused, and `next_tick()` returned with a
+zero UT delta. `_advance` now resumes the game only after the tick is held, so
+the first action starts at the reset boundary. A unit test covers the pause
+resume.
+
+This is a five-sample adapter smoke run with the same seed used for the reset
+pilot; it is not the final fixed bank, a training split or a task-readiness
+acceptance. The readiness flags remain false.
 
 ## 2026-12-01 — Apollo simulator/KSP parity probe
 
