@@ -35,10 +35,14 @@ check 10 Hz episode mechanics, not landing quality.
   (`5.62 s`) with first-touch speed `19.76 m/s`; no main fuel was consumed.
 - Simulator `ScriptedController` as an external test policy: `266` steps,
   `5` physics ticks per step, `0.100 s` UT delta for every step. It reached
-  `crash` at step `265` (`26.62 s`). The first touchdown was low-speed
-  (`0.419 m/s`, tilt `0.308°`, angular speed `0.0068 rad/s`) but the episode
-  ended `crash` with final tilt `3.02°`; no safe-landing claim is made.
-  `vessel_destroyed=false` and `observation_stale=false`.
+  `crash` at step `265` (`26.62 s`). The pre-impact touchdown event was
+  low-speed (`0.419 m/s`, tilt `0.060°`, angular speed `0.00785 rad/s`), but
+  the contact sample in that step had angular speed `0.527 rad/s`, above the
+  `0.2 rad/s` limit, so the adapter classified the episode as `crash`. The
+  final observation had tilt `1.57°`. `vessel_destroyed=false` and
+  `observation_stale=false`. This exposes an open task-semantics decision:
+  whether the touchdown angular limit is evaluated on the pre-impact sample
+  only, or also on the post-contact transient. No safe-landing claim is made.
 
 Both runs restored the Apollo base and left the game paused. These results
 verify task-profile reset/step timing and terminal plumbing. They do not

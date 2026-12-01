@@ -239,6 +239,9 @@ def main() -> int:
                     "vertical_speed_m_s": observation.velocity_m_s[2],
                     "main_engine_fuel_kg": observation.main_engine_fuel,
                     "tilt_deg": tilt_deg(observation.attitude_quaternion),
+                    "angular_speed_rad_s": _norm(
+                        observation.angular_velocity_rad_s
+                    ),
                     "terminated": result.terminated,
                     "truncated": result.truncated,
                     "vessel_destroyed": info.get("vessel_destroyed"),

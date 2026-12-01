@@ -38,7 +38,9 @@ task contract, decision log or validation record. Follow the
   supplied).
 - A task-profile zero-action episode and an external ScriptedController
   episode each held `0.1 s` UT and five physics ticks per step. Both terminated
-  `crash`; the scripted test policy did not produce a safe landing.
+  `crash`; the scripted pre-impact touchdown was low-speed, but the post-contact
+  angular sample was `0.527 rad/s`, above the task limit. The pre-impact versus
+  post-contact angular-safety semantics remain open.
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent
   one-tick main-engine command delay; free-fall contact status agrees. The
@@ -59,7 +61,8 @@ task contract, decision log or validation record. Follow the
 - Full reset acceptance under the declared initial-state envelope, plus a fixed
   held-out bank; the five-state pilot is not the final bank.
 - KSP 10 Hz terminal plumbing is verified; low-speed safe landing, damage
-  semantics and the 5 s stability window remain open.
+  semantics, the 5 s stability window and pre-impact versus post-contact
+  angular-safety semantics remain open.
 
 Work items and dependencies: [todo.md](todo.md)  
 Development order: [roadmap.md](roadmap.md)

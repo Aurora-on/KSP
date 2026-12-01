@@ -106,7 +106,7 @@ The following MUST remain marked `TBD` until a decision is recorded:
 - Lander model and its mass/inertia/engine/RCS parameters.
 - Reset construction, numeric acceptance margin and achievable readback residuals.
 - Final craft-specific body mapping, actuator axes/scaling and physical calibration.
-- Touchdown-detection tolerance and the mapping from KSP contact signals to an uninterrupted stable interval.
+- Touchdown-detection tolerance, whether safety limits use the pre-impact or post-contact sample, and the mapping from KSP contact signals to an uninterrupted stable interval.
 - KSP interaction budget and per-group simulator budget.
 - OOD perturbation ranges.
 - Observation normalization and action scaling.
