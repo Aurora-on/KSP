@@ -13,7 +13,7 @@ shasum -a 256 "Mun landing-apollo-candidate-140p5-100m-legs.sfs"
 
 ## 从原厂飞船重建
 
-1. 在单独的沙盒存档打开 Making History 的 **Acapello**。原厂文件相对 KSP 安装目录为 `GameData/SquadExpansion/MakingHistory/Ships/VAB/Acapello.craft`。同一着陆级也见于 `GameData/SquadExpansion/MakingHistory/Missions/Acapello 13/Ships/VAB/Apollo 11.craft`。前者包含助推级和指令舱，需分出着陆级。
+1. 在单独的沙盒存档打开 Making History 的 **Acapello**。原厂文件相对 KSP 安装目录为 `GameData/SquadExpansion/MakingHistory/Ships/VAB/Acapello.craft`。同一着陆级也见于 `GameData/SquadExpansion/MakingHistory/Missions/Acapello 13/Ships/VAB/Apollo 11.craft`。如果在装配大楼的载入列表中找不到 Acapello，可将原厂 .craft 的副本放入新沙盒的 `saves/<活动存档>/Ships/VAB/`，再从装配大楼载入。该飞船包含助推级和指令舱，后续需要分出着陆级。
 2. 把组合体送入 **Mun** 轨道；沙盒测试也可在游戏调试菜单用 **Set Orbit** 选 Mun。分级前确认 MEM 舱已有驾驶员。在油门归零时分离连接 Terrier 的分离器，切换到 MEM 着陆级，确认它已与指令舱及其余级分开。在游戏中用 **Rename Vessel（重命名飞船）** 将这艘活动飞船命名为 **`阿卡佩罗-登录器`**。请直接复制此名称，其中是“登录器”和半角连字符，准备脚本会逐字核对。激活本级唯一的 Terrier，保持油门为零，打开起落架并等到四条支腿完全展开。若从 VAB 单独取出着陆级，可先在副本里将 MEM 舱设为根部件，再移除 Terrier 另一侧的分离器及火箭，其余附件按下表逐项核对。
 
    | 原厂着陆级的 46 个部件 | 数量 |

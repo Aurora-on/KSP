@@ -111,23 +111,26 @@ class ResourceSummaryTests(unittest.TestCase):
 
 
 class CapabilityMeasurementTests(unittest.TestCase):
-    def test_named_measurement_loads_first_and_preserves_saved_controls(self):
+    def test_named_measurement_waits_for_load_then_pauses_and_preserves_saved_controls(self):
         control = SimpleNamespace(throttle=0.4, rcs=True, pitch=0.25)
         vessel = SimpleNamespace(control=control)
-        server = SimpleNamespace(game_state_loads=0, game_scene="space_center",
+        server = SimpleNamespace(game_state_loads=0, game_scene="space_center", paused=False,
                                  release_tick=lambda: None)
         space = SimpleNamespace(active_vessel=None)
         conn = SimpleNamespace(krpc=server, space_center=space, close=Mock())
         env = MEASURE.KSPEnv(SimpleNamespace(raw={}), connection=conn)
 
-        def load(name):
-            self.assertEqual(name, "Apollo")
+        space.load = Mock()
+
+        def finish_load(_delay):
+            space.load.assert_called_once_with("Apollo")
+            self.assertFalse(server.paused)
             server.game_state_loads += 1
             server.game_scene = "flight"
             space.active_vessel = vessel
-        space.load = load
 
         def measure(adapter, **kwargs):
+            self.assertTrue(server.paused)
             actual = adapter.connection.space_center.active_vessel.control
             self.assertEqual(vars(actual), {"throttle": 0.4, "rcs": True, "pitch": 0.25})
             return {
@@ -142,6 +145,7 @@ class CapabilityMeasurementTests(unittest.TestCase):
             }
 
         with (patch.object(MEASURE.KSPEnv, "from_config", return_value=env),
+              patch("ksp_env.env.time.sleep", side_effect=finish_load),
               patch.object(MEASURE, "build_report", side_effect=measure) as report,
               patch.object(MEASURE.sys, "argv", ["measure_candidate.py", "--save-name", "Apollo"]),
               redirect_stdout(io.StringIO())):

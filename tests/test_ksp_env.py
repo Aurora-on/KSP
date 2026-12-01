@@ -1061,7 +1061,17 @@ class StepSequencingTests(unittest.TestCase):
     def test_create_initial_save_bypasses_can_save(self):
         env, connection = self.make_env()
         connection.space_center.can_save = False
-        with tempfile.TemporaryDirectory() as directory:
+        restored = _FakeVessel()
+        restored.name = "reloaded lander"
+        restored.surface_altitude = 77.5
+
+        def finish_load(_delay):
+            self.assertEqual(connection.space_center.game_state_loads, 2)
+            connection.space_center.active_vessel = restored
+            connection.krpc.game_state_loads += 1
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("ksp_env.env.time.sleep", side_effect=finish_load)):
             connection.space_center.save_dir = Path(directory)
             info = env.create_initial_save(
                 "snapshot",
@@ -1082,7 +1092,8 @@ class StepSequencingTests(unittest.TestCase):
                 hashlib.sha256(Path(info.save_path).read_bytes()).hexdigest(),
             )
             self.assertEqual(info.requested["body_z_direction"], [0.0, 0.0, 1.0])
-            self.assertIsNotNone(info.observed)
+            self.assertEqual(info.vessel_name, "reloaded lander")
+            self.assertEqual(info.observed["position_m"][2], 77.5)
         env.close()
 
     def test_create_initial_save_refuses_existing_path(self):

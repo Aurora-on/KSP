@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import math
 import random
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from ksp_env.contracts import Observation, load_config
 from ksp_env.initial_states import (
@@ -134,6 +139,46 @@ class InitialStateSamplerTests(unittest.TestCase):
                 roll_deg=0.0,
                 angular_velocity_rad_s=(0.0, 0.0, 0.0),
             )
+
+
+class InitialStateBankLoadTests(unittest.TestCase):
+    def test_runtime_bank_waits_for_each_load_before_read_write_and_restore(self):
+        from scripts import generate_initial_state_bank as bank
+
+        leg = SimpleNamespace(part=SimpleNamespace(name="leg"), state="deployed",
+                              deployed=True, is_grounded=False)
+        server = SimpleNamespace(game_scene="flight", game_state_loads=0, paused=False,
+                                 release_tick=lambda: None)
+        space = SimpleNamespace(active_vessel=None, load=Mock())
+        conn = SimpleNamespace(krpc=server, space_center=space, close=Mock())
+        env = bank.KSPEnv(load_config(PROJECT_ROOT / "configs/mun_landing.toml"), connection=conn)
+
+        def finish_load(_delay):
+            self.assertEqual(space.load.call_count, server.game_state_loads + 1)
+            space.active_vessel = SimpleNamespace(parts=SimpleNamespace(legs=[leg]),
+                                                  control=SimpleNamespace(gear=True))
+            server.game_state_loads += 1
+
+        def apply(_env, state, *, vessel, **kwargs):
+            self.assertEqual(server.game_state_loads, 2)
+            self.assertIs(vessel, space.active_vessel)
+            self.assertTrue(server.paused)
+            obs = {"position_m": state.position_m, "velocity_m_s": state.velocity_m_s,
+                   "attitude_quaternion": (0., 0., 0., 1.), "angular_velocity_rad_s": (0., 0., 0.),
+                   "main_engine_fuel": 1700.}
+            return obs, SimpleNamespace(vertical_speed=state.velocity_m_s[2])
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(bank.KSPEnv, "from_config", return_value=env),
+              patch("ksp_env.env.time.sleep", side_effect=finish_load),
+              patch.object(bank, "_apply_runtime_state", side_effect=apply),
+              patch.object(bank.sys, "argv", ["generate_initial_state_bank.py", "--count", "1",
+                                               "--base-save", "candidate", "--output", f"{directory}/report.json"]),
+              redirect_stdout(io.StringIO())):
+            self.assertEqual(bank.main(), 0)
+        self.assertEqual([call.args for call in space.load.call_args_list], [("candidate",)] * 3)
+        self.assertEqual(server.game_state_loads, 3)
+        self.assertTrue(server.paused)
 
 
 if __name__ == "__main__":

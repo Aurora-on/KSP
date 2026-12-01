@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure a candidate KSP landing scene without changing the game or task.
 
-By default measurement is read-only. --save-name first loads the specified save.  It records the active craft's mass, inertia,
+By default measurement is read-only. --save-name first loads and pauses the specified save.  It records the active craft's mass, inertia,
 resources, engines and RCS parts, plus a local terrain sample around the
 configured target.  The output is evidence for selecting a craft and site; it
 does not fill the ``TBD`` fields in ``configs/mun_landing.toml``.
@@ -477,7 +477,7 @@ def build_report(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/ksp_mun_test.toml")
-    parser.add_argument("--save-name", type=str.strip, help="load this named save before measuring")
+    parser.add_argument("--save-name", type=str.strip, help="load and pause this named save before measuring")
     parser.add_argument("--terrain-step", type=float, default=5.0)
     parser.add_argument("--ray-start", type=float, default=100.0)
     parser.add_argument("--output", type=Path, help="write the complete report as JSON")
@@ -501,6 +501,7 @@ def main() -> int:
         conn = env.connection
         if args.save_name is not None:
             env._load_named_save(args.save_name, timeout_s=30.0)
+            conn.krpc.paused = True
         scene = _enum_name(conn.krpc.game_scene)
         if scene != "flight":
             print(f"NOT_READY: Flight scene required, current scene is {scene}", file=sys.stderr)

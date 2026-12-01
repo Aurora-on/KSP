@@ -1250,9 +1250,9 @@ class KSPEnv:
         verified = False
         if verify:
             try:
-                conn.space_center.load(save_name)
+                _, _, vessel, _ = self._load_named_save(save_name, timeout_s=self.config.timeout_s)
                 conn.krpc.paused = True
-                observed_observation = self.observe()
+                observed_observation = self._observe_vessel(vessel)
                 observed = self._snapshot_state(observed_observation)
                 verified = True
             except Exception as exc:
