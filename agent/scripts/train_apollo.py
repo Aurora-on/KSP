@@ -76,11 +76,14 @@ def train(out, device, seed, smoke):
                    clone_updates=online_summary["bc_training"]["updates"],
                    online_iterations=online_summary["iteration"], planned_iterations=policy["iterations"],
                    selected_iteration=selected_training["iteration"],
-                   online_actor_updates=selected_training["actor_updates"],
-                   online_model_updates=selected_training["model_updates"],
+                   completed_fixed_iterations=online_summary["completed_fixed_iterations"],
+                   online_actor_updates=online_summary["actor_updates"],
+                   online_model_updates=online_summary["model_updates"],
                    validation_episodes=result["n_episodes"], status_counts=result["status_counts"])
     write_json(out / "export.json", receipt)
     print(f"Exported {exported} ({policy_hash})")
+    if not online_summary["completed_fixed_iterations"]:
+        print(f"Training stopped at round {online_summary['iteration']} of {policy['iterations']}")
 
 
 if __name__ == "__main__":

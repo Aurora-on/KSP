@@ -29,7 +29,7 @@ python -m pytest agent/tests -q
 
 ## 在 Apollo 上从训练到游戏运行
 
-以下命令从仓库根目录运行。训练在六自由度模拟器内完成，脚本控制器生成演示，世界模型用记录的转移拟合，策略先克隆演示动作，再通过想象更新。最终按验证表现选择在线策略，将 CPU 可加载的权重写入 `policy.pt`，同时写出评估结果和包含 SHA-256 的 `export.json`。每次运行使用新输出目录。
+以下命令从仓库根目录运行。训练在六自由度模拟器内完成，脚本控制器生成演示，世界模型用记录的转移拟合，策略先克隆演示动作，再通过想象更新。最终按验证表现选择在线策略，将 CPU 可加载的权重写入 `policy.pt`，同时写出评估结果和包含 SHA-256 的 `export.json`。每次运行使用新输出目录。`export.json` 同时列出计划和实际更新数。完整配方的 24 轮均完成时，`completed_fixed_iterations` 为真。
 
 ```sh
 # 用小预算检查各阶段及导出
@@ -68,7 +68,7 @@ mun-agent collect --config agent/configs/base.json --device cpu --seed 190 --epi
 
 ## S3 名义六自由度与 L40 多种子训练
 
-本机已完成种子 31、32、33 各 24 轮。交付的种子 32 第 1 轮策略在独立测试上 100/100 安全入靶。三个种子的第 24 轮策略在验证清单上均为 100 次超时。[完整验收记录](../docs/validation.md)
+以下多种子结果来自历史 pilot 构型。早期配方曾在第 24 轮全部超时。修订配方在种子 31、32、33 的每次预定验证均为 100/100 安全，第 24 轮全部 100/100 安全入靶。按验证选出的种子 33 第 22 轮策略在独立测试上也有 100/100 安全入靶。[完整验收记录](../docs/validation.md)
 
 在装有 L40 的 Linux 主机上，从仓库根目录建立并激活 Python 3.12–3.14 虚拟环境。先用 `nvidia-smi` 查看驱动和可用设备，再从 PyTorch 的 Linux / Pip 安装说明选择与该驱动兼容且提供 `torch==2.15.0` 的 CUDA wheel 索引，将其 URL 存入 `TORCH_WHEEL_INDEX`。以下命令会核对安装版本，并在当前可见的 GPU 上实际执行一次张量运算。[PyTorch 安装选择器](https://pytorch.org/get-started/locally/) · [PyTorch 版本与安装索引](https://pytorch.org/get-started/previous-versions/)
 
