@@ -7,7 +7,7 @@ Run from the project directory after `pip install -e .`:
 from mun_lander import LanderEnv, SimConfig
 from mun_lander.controller import ScriptedController
 
-config = SimConfig()
+config = SimConfig.load_default()  # Apollo-like final task configuration
 env = LanderEnv(config)
 controller = ScriptedController(config)
 observation, info = env.reset(seed=7)

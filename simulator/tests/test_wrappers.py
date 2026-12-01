@@ -14,7 +14,11 @@ def test_wrappers_preserve_raw_transition_and_explicit_scales():
     wrapped = SymmetricAction(NormalizedObservation(LanderEnv()))
     raw_obs, _ = raw.reset(seed=71)
     scaled_obs, _ = wrapped.reset(seed=71)
-    scale = np.array([100] * 3 + [10] * 3 + [1] * 4 + [0.5] * 3 + [600], dtype=np.float32)
+    scale = np.array(
+        [100] * 3 + [10] * 3 + [1] * 4 + [0.5] * 3
+        + [raw.unwrapped.config.vehicle.fuel_capacity],
+        dtype=np.float32,
+    )
     np.testing.assert_allclose(scaled_obs, raw_obs / scale)
     raw_result = raw.step(np.array([0.25, 0.1, -0.2, 0.3], dtype=np.float32))
     wrapped_result = wrapped.step(np.array([-0.5, 0.1, -0.2, 0.3], dtype=np.float32))

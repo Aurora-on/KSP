@@ -1,11 +1,11 @@
 {
   "schema_version": 2,
-  "validated_on": "2026-11-19",
+  "validated_on": "2026-12-01",
   "scope": "Source simulator pilot; no KSP alignment or learned policy results",
   "stability_window_s": 5.0,
   "environment": {
     "python": "3.14.4",
-    "numpy": "2.4.6",
+    "numpy": "2.5.4",
     "gymnasium": "1.4.0"
   },
   "nominal_config": {
@@ -298,17 +298,17 @@
   },
   "benchmark": {
     "steps": 2000,
-    "wall_time_seconds": 0.7996336230135057,
-    "transitions_per_second": 2501.145452667165,
+    "wall_time_seconds": 0.6424057639669627,
+    "transitions_per_second": 3113.2970969152993,
     "simulated_seconds": 199.68298758211887,
-    "real_time_factor": 249.7180981830053,
+    "real_time_factor": 310.83623277139225,
     "resets": 5,
     "includes_controller": true,
     "includes_rendering": false,
     "python": "3.14.4",
     "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43",
     "processor": "",
-    "numpy": "2.4.6",
+    "numpy": "2.5.4",
     "config": {
       "vehicle": {
         "gravity": 1.63,
@@ -406,10 +406,10 @@
   "reproduce_command": "cd simulator && python examples/build_validation_summary.py",
   "source_sha256": {
     "src/mun_lander/__init__.py": "5b6c54f0218126509353cb7ff25c597a4a35368681403928bb61c04b0243c025",
-    "src/mun_lander/cli.py": "9a096c02ecec65c45cb476a8dee81a9f927d04047916aa2ba97764b56d882ff6",
-    "src/mun_lander/config.py": "3a3bd7f892f36fb2cd33fdf96278010d45ded29ebdc45df3ce6e599ad9bb29c6",
-    "src/mun_lander/controller.py": "39bc192256ad203fd73ee266ef0d0d8518a7545d66ec510a7c85dd315a0405d8",
-    "src/mun_lander/env.py": "d032031148836c282d0dcbe806aa4ebefdd9c642cbb93709d7cb70b7c380adcd",
+    "src/mun_lander/cli.py": "61400bb5067a879499efad1893678b36ec7c9f043c9ed01e4a3181ec09b6220f",
+    "src/mun_lander/config.py": "f43c5aa5f18b7c1c6f6f341778990bcb120829a50b6f4cf9ad0b56188bc1abe2",
+    "src/mun_lander/controller.py": "97cb0a5cd050b743c418b7c5e3772962e762c52e6178a7a0ca74d48101656d43",
+    "src/mun_lander/env.py": "835d92866bf1ac8f60463d8fe2b2175c49573c13ca4bf1060db28d19a7ba3aaf",
     "src/mun_lander/evaluation.py": "9d500c6749be946b98ba6fb150fec3cec23d24d0642021492a482e19d94c6469",
     "src/mun_lander/math3d.py": "f871a65a070c0418bb99eaa01cf61fa2d2c895179b3b5a5e39ace1a7422dfa76",
     "src/mun_lander/physics.py": "977225fe84de62c6eb3e653ac4166f2524c830a41e252b19d235dddbd65aea0d",

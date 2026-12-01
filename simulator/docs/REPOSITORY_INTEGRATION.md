@@ -4,7 +4,7 @@
 
 ## 已统一：连续稳定 5 s
 
-仓库任务明确要求触地后持续稳定 5 s，因此本目录的 `LandingConfig.stability_time` 和 [nominal.json](../configs/nominal.json) 使用 5 s。原本地独立交付版使用 2 s，其代码、文档与原始证据保留在原交付位置；原验收数值不能直接作为仓库 5 s 版本的结果。
+仓库任务明确要求触地后持续稳定 5 s，因此本目录的 `LandingConfig.stability_time`、[apollo.json](../configs/apollo.json) 和旧 [nominal.json](../configs/nominal.json) 都使用 5 s。原本地独立交付版使用 2 s，其代码、文档与原始证据保留在原交付位置；原验收数值不能直接作为仓库 5 s 版本的结果。
 
 仓库版本的实际验证以 [VALIDATION.md](VALIDATION.md) 和 [validation-summary.json](validation-summary.json) 为准。稳定窗口对齐只解决一个任务参数，不代表坐标、实船物理参数或整体迁移已经验证。
 
@@ -36,7 +36,7 @@
 
 ## Pilot 数值不替代 KSP 决策
 
-团队已采用 S3 初态分布、10 Hz、90 s、触地安全阈值和 5 m 目标半径。飞船质量、惯量、主推力、Isp 和三轴 RCS 力矩仍待 KSP 实测；模拟器车辆默认值仍属 pilot 参数。[2026-11-25 任务决议](../../docs/nominal-task-decisions.md)
+团队已采用 S3 初态分布、10 Hz、90 s、触地安全阈值和 5 m 目标半径。最终飞船已选定 Apollo-like；`configs/apollo.json` 记录其质量、惯量、主推力、Isp、主燃料和由实测角加速度换算的三轴 RCS 力矩。RCS 力臂、接触净空和部分部件级损伤仍未独立标定。[最终飞船决议](../../docs/nominal-task-decisions.md)
 
 正式比较前须选定实船、目标点和下降快照，固定任务数值，完成 KSP reset/step 与损伤判定，并用共同 held-out 转移数据验证一步及短期预测误差。模拟器测试通过和脚本着陆成功只证明源域工程行为，不构成世界模型训练、KSP 迁移或 RQ1–RQ3 结论。已有文档决策与数据划分冻结约定保持有效；后续变更需要作为明确的新决策记录。
 

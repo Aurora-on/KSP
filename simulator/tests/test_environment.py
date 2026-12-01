@@ -124,7 +124,9 @@ def test_contact_window_keeps_dynamics_active():
 
 
 def test_touchdown_detected_when_thrust_reverses_descent_inside_substep():
-    env = LanderEnv()
+    # Keep the pilot configuration for this physics edge-case; Apollo's
+    # higher thrust can reverse the descent before the contact patch.
+    env = LanderEnv(SimConfig())
     reset_at(env, position=[0, 0, 1e-5], velocity=[0, 0, -0.01])
     # The trajectory crosses z=0 and then returns above it within one physics
     # step. An endpoint-only collision check would miss this valid touchdown.

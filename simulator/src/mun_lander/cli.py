@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import SimConfig
+from .config import DEFAULT_CONFIG_PATH, SimConfig
 from .evaluation import benchmark, evaluate, generate_initial_states, parameter_sweep, rollout
 from .math3d import rotation_matrix
 
@@ -117,7 +117,11 @@ def main(argv=None):
     parsers = {}
     for command in ("demo", "starts", "evaluate", "sweep", "benchmark"):
         sub = subparsers.add_parser(command)
-        sub.add_argument("--config", type=Path, help="JSON config; defaults are engineering placeholders")
+        sub.add_argument(
+            "--config",
+            type=Path,
+            help=f"JSON config; defaults to {DEFAULT_CONFIG_PATH}",
+        )
         sub.add_argument("--output", type=Path)
         sub.add_argument("--seed", type=int, default=2026 if command == "starts" else 7)
         parsers[command] = sub
@@ -131,7 +135,7 @@ def main(argv=None):
     parsers["sweep"].add_argument("--scales", type=float, nargs="+", default=(0.8, 1.0, 1.2))
     parsers["benchmark"].add_argument("--steps", type=int, default=2000)
     args = parser.parse_args(argv)
-    config = SimConfig.from_json(args.config) if args.config else SimConfig()
+    config = SimConfig.from_json(args.config) if args.config else SimConfig.load_default()
     if args.command == "demo":
         output = args.output or Path("artifacts/demo")
         result, trajectory = rollout(config, seed=args.seed, controller=args.controller, record=True)

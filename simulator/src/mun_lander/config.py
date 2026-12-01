@@ -5,6 +5,9 @@ import math
 from pathlib import Path
 
 
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "apollo.json"
+
+
 def _positive(name, value, allow_zero=False):
     if not math.isfinite(value) or value < 0 or (value == 0 and not allow_zero):
         raise ValueError(f"{name} must be finite and {'nonnegative' if allow_zero else 'positive'}")
@@ -135,6 +138,11 @@ class SimConfig:
     @classmethod
     def from_json(cls, path):
         return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    @classmethod
+    def load_default(cls):
+        """Load the checked-in Apollo-like task calibration."""
+        return cls.from_json(DEFAULT_CONFIG_PATH)
 
     def to_json(self, path):
         Path(path).write_text(json.dumps(self.to_dict(), indent=2) + "\n", encoding="utf-8")

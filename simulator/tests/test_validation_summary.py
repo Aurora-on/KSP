@@ -30,7 +30,8 @@ def test_summary_schema_and_sources_are_current(summary):
             "python examples/build_validation_summary.py")
 
 
-def test_summary_describes_the_default_configuration(summary):
+def test_summary_describes_the_legacy_pilot_configuration(summary):
+    # The committed acceptance summary predates the Apollo default config.
     assert summary["nominal_config"] == SimConfig().to_dict()
     assert summary["stability_window_s"] == SimConfig().landing.stability_time
 

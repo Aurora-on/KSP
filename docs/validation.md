@@ -2,6 +2,25 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-01 — Apollo simulator calibration configuration
+
+The final Apollo-like craft now has a checked-in simulator configuration,
+[`simulator/configs/apollo.json`](../simulator/configs/apollo.json). It records
+`4858.5 kg` wet mass, `3158.5 kg` dry mass including `360 kg` MonoPropellant,
+`1700 kg` main propellant, `60 kN` maximum thrust, `345 s` main-engine Isp,
+task-frame principal inertia `(3374.0, 3476.9, 2755.3) kg·m²`, `240 s` RCS Isp
+and RCS torques `(2673.2, 2118.5, 1381.7) N·m`. The torques are the measured
+Apollo angular accelerations times the task-frame inertia; the `1.4 m` RCS
+lever arm remains an engineering assumption.
+
+`SimConfig.load_default()`, `LanderEnv()`, `ScriptedController()` and the
+`mun-lander` CLI now load this file. A seed-7 scripted demo with the Apollo
+configuration landed safely and inside the 5 m target in `36.24 s`, with
+`0.739 m` first-touch error and `78.87 kg` total propellant. This is a
+source-simulator smoke test, not a KSP landing or policy-transfer result. The
+committed simulator acceptance summary remains the earlier pilot-configuration
+evidence until the Apollo acceptance run is completed.
+
 ## 2026-11-30 — Candidate action-axis calibration
 
 Both candidate bases were unpaused for reversible control probes, then restored
