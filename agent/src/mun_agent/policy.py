@@ -1,7 +1,7 @@
 """Observation-only callable for deterministic simulator policies."""
 import numpy as np
 import torch
-from mun_lander import SimConfig
+from .sim_config import get_sim_config
 
 from .imagination import Actor
 from .interface import preprocess, to_native_action, validate_deterministic_spec
@@ -9,7 +9,7 @@ from .interface import preprocess, to_native_action, validate_deterministic_spec
 
 class Policy:
     def __init__(self, actor, spec):
-        validate_deterministic_spec(spec, SimConfig())
+        validate_deterministic_spec(spec, get_sim_config())
         self.actor = actor
         self.spec = spec
         self.reset()

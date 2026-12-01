@@ -4,7 +4,7 @@ import math
 import torch
 from torch import nn
 from torch.nn import functional as F
-from mun_lander import SimConfig
+from .sim_config import get_sim_config
 
 from .interface import validate_deterministic_spec
 from .task_reward import advance_history
@@ -164,7 +164,7 @@ def load_deterministic(path, device="cpu"):
     if checkpoint.get("model_type") != "deterministic" or checkpoint.get("schema_version") != 1:
         raise ValueError("unsupported deterministic checkpoint")
     spec = checkpoint["interface_spec"]
-    validate_deterministic_spec(spec, SimConfig())
+    validate_deterministic_spec(spec, get_sim_config())
     settings = checkpoint["config"]
     model = DeterministicModel(spec, width=settings["width"], event_weight=settings["event_weight"],
                                kinematic=settings.get("kinematic", False),

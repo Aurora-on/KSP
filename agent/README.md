@@ -2,6 +2,8 @@
 
 `mun-agent` 用于在六自由度 Mun 着陆模拟器中开发和训练策略。当前可从模拟器采集演示数据、拟合世界模型、在独立回合上检查多步预测，以及训练和评估垂直或名义六自由度着陆策略。模拟器的原生输入输出见[接口说明](../simulator/docs/INTERFACES.md)，后续训练采用的约定见[方法说明](docs/METHOD.md)。
 
+训练、采集和评估路径默认使用 `SimConfig.load_default()`，即 Apollo-like 的 [`simulator/configs/apollo.json`](../simulator/configs/apollo.json)。历史 pilot 数据、S1/S2/S3 回放和旧 checkpoint 使用 `SimConfig()` 的 source config；它们与新 Apollo 配置不兼容，必须重新采集/训练，不能直接混用。测试套件会显式使用 pilot 配置验证历史路径。
+
 ## 安装与验证
 
 从仓库根目录使用 Python 3.12–3.14 创建虚拟环境。

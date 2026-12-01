@@ -244,8 +244,8 @@ def plot_nominal(runs, out, plt, percent_formatter, number_formatter):
             if field == "safe_landing_rate":
                 ax.axhline(.8, color="0.4", ls="--", lw=1, label="Qualification (80%)")
             if field == "mean_touchdown_speed_m_s":
-                from mun_lander import SimConfig
-                ax.axhline(SimConfig().landing.max_touchdown_speed, color="0.4", ls=":", lw=1, label="Impact speed limit")
+                from .sim_config import get_sim_config
+                ax.axhline(get_sim_config().landing.max_touchdown_speed, color="0.4", ls=":", lw=1, label="Impact speed limit")
             ax.set_title(title)
             ax.xaxis.set_major_formatter(number_formatter("{x:,.0f}"))
             ax.tick_params(axis="x", labelsize=8)

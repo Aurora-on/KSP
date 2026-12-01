@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 import torch
-from mun_lander import SimConfig
+from .sim_config import get_sim_config
 
 from .interface import deterministic_spec
 
@@ -22,7 +22,7 @@ def fit_clone(actor, static, meta, config, rng, check_budget):
     if not spans:
         raise ValueError("behavior cloning needs scripted demonstrations with native noise <= 0.1")
     eligible = np.concatenate(spans)
-    scale = deterministic_spec(SimConfig())["scales"]["position"]
+    scale = deterministic_spec(get_sim_config())["scales"]["position"]
     heights = static.current[:, 2].detach().cpu().numpy() * scale
     near = eligible[heights[eligible] < 10.]
     device = static.current.device
