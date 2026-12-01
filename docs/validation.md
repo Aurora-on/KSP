@@ -64,33 +64,37 @@ check 10 Hz episode mechanics, not landing quality.
 - Zero action: `56` recorded steps, `5` physics ticks per step, `0.100 s`
   measured UT delta for every step. The craft reached `crash` at step `55`
   (`5.62 s`) with first-touch speed `19.76 m/s`; no main fuel was consumed.
-- Simulator `ScriptedController` as an external test policy: `266` steps,
+- Simulator `ScriptedController` as an external test policy: `317` steps,
   `5` physics ticks per step, `0.100 s` UT delta for every step. It reached
-  `crash` at step `265` (`26.62 s`). The pre-impact touchdown event was
-  low-speed (`0.419 m/s`, tilt `0.060°`, angular speed `0.00785 rad/s`), but
-  the contact sample in that step had angular speed `0.527 rad/s`, above the
-  `0.2 rad/s` limit, so the adapter classified the episode as `crash`. The
-  final observation had tilt `1.57°`. `vessel_destroyed=false` and
-  `observation_stale=false`. This exposes an open task-semantics decision:
-  whether the touchdown angular limit is evaluated on the pre-impact sample
-  only, or also on the post-contact transient. No safe-landing claim is made.
+  `safe_landing` at step `316` (`31.72 s`), with first pre-impact touchdown
+  `0.418 m/s`, tilt `0.257°`, angular speed `0.0103 rad/s`, landing error
+  `0.320 m`, and `74.95 kg` main fuel consumed. `touchdown_count=2`; the second
+  contact was a settling recontact and did not reclassify the first touchdown.
+  The 5 s stable window completed. `vessel_destroyed=false` and
+  `observation_stale=false`.
 
-A fixed low-altitude snapshot was then created without low-altitude Debug
+A fixed low-altitude snapshot was created without low-altitude Debug
 injection: the Apollo base was flown down by the external ScriptedController,
 saved through `SpaceCenter.save` at about `19.8 m`, and reloaded. The loaded
 state is authoritative: `10.7–11.1 m` clearance, `-5.1 m/s` vertical speed,
-`1660.9 kg` main fuel. A scripted episode from that snapshot used `94` steps,
-`0.1 s` and five physics ticks per step, and reached `crash` at `9.40 s`.
-Pre-impact touchdown was `0.419 m/s`, tilt `0.420°`, angular speed
-`0.0022 rad/s`; the contact sample had angular speed `0.530 rad/s`, again above
-the `0.2 rad/s` limit. This avoids the low-altitude Debug injection failure but
-does not resolve the pre-impact versus post-contact angular-safety decision.
+`1660.9 kg` main fuel. A scripted episode from that snapshot used `141` steps,
+`0.1 s` and five physics ticks per step, and reached `safe_landing` at
+`14.14 s`. First pre-impact touchdown was `0.420 m/s`, tilt `0.295°`, angular
+speed `0.0090 rad/s`, landing error `0.388 m`, and `66.38 kg` main fuel
+consumed. `touchdown_count=1`.
+
+The solver now applies the touchdown speed/tilt/angular limits only to the
+first pre-impact sample. KSP's post-contact collision/suspension transients
+and later recontacts are recorded but do not reclassify that touchdown; the
+stable window still requires continuous contact. The scripted results are
+adapter/test-policy evidence from the base and a fixed low snapshot, not a
+random-task-distribution acceptance run.
 
 Both fixed-snapshot and base runs restored the task base and left the game
-paused. These results verify task-profile reset/step timing and terminal
-plumbing. They do not validate a safe landing or damage semantics. The
-scripted-controller crash is a test-policy outcome, not a controller or task
-acceptance result.
+paused. These results verify task-profile reset/step timing, first-touch safety
+and a scripted safe landing. They do not validate the random task distribution,
+damage semantics or policy transfer; the scripted controller is an external
+test policy, not the learned policy.
 
 ## 2026-12-01 — Apollo simulator/KSP parity probe
 

@@ -37,19 +37,19 @@ task contract, decision log or validation record. Follow the
   KSP reward remains undefined (`reward_defined=false` unless a callback is
   supplied).
 - A task-profile zero-action episode and an external ScriptedController
-  episode each held `0.1 s` UT and five physics ticks per step. Both terminated
-  `crash`; the scripted pre-impact touchdown was low-speed, but the post-contact
-  angular sample was `0.527 rad/s`, above the task limit. A fixed low-altitude
-  snapshot path avoids low-level Debug injection and reproduces the same
-  post-contact angular issue (`0.530 rad/s`). The pre-impact versus
-  post-contact angular-safety semantics remain open.
+  episode each held `0.1 s` UT and five physics ticks per step. The zero-action
+  run crashed at high speed. Scripted runs from the Apollo base and a fixed
+  low-altitude snapshot both reached `safe_landing`; the touchdown limits are
+  now applied to the first pre-impact sample. Post-contact transients and
+  recontacts are recorded but do not reclassify that touchdown.
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent
   one-tick main-engine command delay; free-fall contact status agrees. The
   detector now uses the unclamped clearance crossing and retains the last
   airborne sample, which removed the observed `3 m/s` post-impact touchdown
-  events. Safe-landing/damage validation and reward integration remain open.
-  Agent training is not yet wired to KSP.
+  events. Scripted safe landing is now verified from the base and a fixed low
+  snapshot; damage validation and reward integration remain open. Agent training
+  is not yet wired to KSP.
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 
@@ -65,9 +65,9 @@ task contract, decision log or validation record. Follow the
   `Debug.set_position` on Apollo (5–20 m) currently yields a zero-mass vessel;
   kRPC 0.7.0 implements it via game orbit teleport and upstream has no
   low-altitude regression test.
-- KSP 10 Hz terminal plumbing is verified; low-speed safe landing, damage
-  semantics, the 5 s stability window and pre-impact versus post-contact
-  angular-safety semantics remain open.
+- KSP 10 Hz terminal plumbing and scripted safe landing are verified from the
+  base and a fixed low snapshot. Random-task-distribution landing, damage
+  semantics and policy transfer remain open.
 
 Work items and dependencies: [todo.md](todo.md)  
 Development order: [roadmap.md](roadmap.md)

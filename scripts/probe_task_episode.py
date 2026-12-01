@@ -248,6 +248,8 @@ def main() -> int:
                     "contact": info.get("contact"),
                     "stable_time_s": info.get("stable_time_s"),
                     "touchdown_count": info.get("touchdown_count"),
+                    "touchdown": info.get("touchdown"),
+                    "last_touchdown": info.get("last_touchdown"),
                     "situation": info.get("situation"),
                     "clearance_m": observation.position_m[2],
                     "speed_m_s": _norm(observation.velocity_m_s),

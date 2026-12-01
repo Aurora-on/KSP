@@ -449,8 +449,11 @@ standalone traces.
 The adapter also keeps provisional episode state. It evaluates contact from
 the unclamped contact-patch clearance crossing in the per-tick samples, with
 `Vessel.situation` (`landed` or `splashed`) and grounded legs as confirmation.
-It records the first touchdown with the last airborne speed, tilt and angular
-speed, and accumulates the stable window while contact continues. `crash`,
+The first touchdown is scored on the last airborne pre-impact sample. KSP's
+post-contact collision/suspension transients do not reclassify it; later
+recontacts are recorded, and the stable window still requires continuous
+contact. The first touchdown records pre-impact speed, tilt and angular speed,
+and the stable window accumulates while contact continues. `crash`,
 `safe_landing` and `fuel_exhausted` set `terminated`; `timeout` sets
 `truncated`; `reward` remains `None`. Calling `step()` after a terminal or truncated episode raises
 `EpisodeDoneError` until `reset()` is called. This is provisional mechanical

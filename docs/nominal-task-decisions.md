@@ -113,3 +113,18 @@ The task profile no longer carries `save_name = "TBD"` or
 `rcs_semantics = "TBD"`. The remaining unresolved task values and acceptance
 margins are still recorded in [`configs/mun_landing.toml`](../configs/mun_landing.toml)
 and [`task-spec.md`](task-spec.md).
+
+## KSP touchdown safety uses the pre-impact sample (2026-12-01)
+
+The project lead decided that the touchdown speed, tilt and angular-speed
+limits apply to the first pre-impact sample. KSP's post-contact collision and
+suspension transients are not training targets and do not reclassify that
+touchdown. Later recontacts are recorded in `last_touchdown` and increment
+`touchdown_count`, but the first `touchdown` event remains the safety event;
+the 5 s stable window still requires continuous contact and resets on liftoff.
+
+This resolved the observed false crash where a low-speed first touch
+(`0.419 m/s`, tilt `0.060°`, angular speed `0.0079 rad/s`) was followed by a
+post-contact angular sample above `0.2 rad/s`. With the pre-impact rule, scripted
+runs from the Apollo base and a fixed low-altitude snapshot both reached
+`safe_landing`. Damage and part-survival semantics remain separate work.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import unittest
 
 from ksp_env.contracts import Observation
@@ -103,6 +104,84 @@ class EpisodeContactTests(unittest.TestCase):
         self.assertAlmostEqual(episode.touchdown["contact_ut_s"], 1.04)
         self.assertAlmostEqual(episode.touchdown["clearance_m"], -0.01)
         self.assertAlmostEqual(episode.touchdown["preimpact_clearance_m"], 0.1)
+
+    def test_post_contact_angular_transient_is_not_a_crash(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(ut_s=1.0, clearance_m=0.5, speed_m_s=0.5),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        update_episode(
+            episode,
+            _sample(ut_s=1.02, clearance_m=-0.01, speed_m_s=0.4),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "stabilizing")
+        post_contact = replace(
+            _sample(ut_s=1.04, clearance_m=-0.02, speed_m_s=0.2),
+            angular_speed_rad_s=1.0,
+        )
+        update_episode(
+            episode,
+            post_contact,
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "stabilizing")
+        self.assertFalse(episode.done)
+        self.assertAlmostEqual(episode.stable_time_s, 0.02)
+
+    def test_recontact_transient_is_recorded_but_not_reclassified(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(ut_s=1.0, clearance_m=0.5, speed_m_s=0.5),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        update_episode(
+            episode,
+            _sample(ut_s=1.02, clearance_m=-0.01, speed_m_s=0.4),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "stabilizing")
+        first_speed = episode.touchdown["speed_m_s"]
+
+        update_episode(
+            episode,
+            _sample(ut_s=1.04, clearance_m=0.1, speed_m_s=0.4),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "flying")
+        self.assertFalse(episode.contact)
+
+        recontact = replace(
+            _sample(ut_s=1.06, clearance_m=-0.01, speed_m_s=0.5),
+            angular_speed_rad_s=1.0,
+        )
+        update_episode(
+            episode,
+            recontact,
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "stabilizing")
+        self.assertFalse(episode.done)
+        self.assertEqual(episode.touchdown_count, 2)
+        self.assertAlmostEqual(episode.touchdown["speed_m_s"], first_speed)
 
     def test_liftoff_clears_contact_and_tracks_new_airborne_sample(self):
         episode = initialize_episode(

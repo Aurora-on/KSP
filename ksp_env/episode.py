@@ -180,24 +180,29 @@ def update_episode(
             )
             episode.touchdown_count += 1
             episode.last_touchdown = event
-            if episode.touchdown is None:
-                episode.touchdown = event
             episode.contact = True
             episode.stable_time_s = 0.0
-            if safe_motion(event, safety):
-                episode.status = "stabilizing"
-            else:
-                episode.status = "crash"
-                episode.done = True
-        elif episode.contact and contact_now and episode.status == "stabilizing":
-            if not safe_motion(sample, safety):
-                episode.status = "crash"
-                episode.done = True
-            else:
-                episode.stable_time_s += dt_s
-                if episode.stable_time_s + 1e-9 >= safety["stable_window_s"]:
-                    episode.status = "safe_landing"
+            if episode.touchdown is None:
+                # Touchdown limits are judged only on the first pre-impact
+                # sample. Later recontacts are recorded but their post-contact
+                # collision/suspension transients are not training targets.
+                episode.touchdown = event
+                if safe_motion(event, safety):
+                    episode.status = "stabilizing"
+                else:
+                    episode.status = "crash"
                     episode.done = True
+            else:
+                episode.status = "stabilizing"
+        elif episode.contact and contact_now and episode.status == "stabilizing":
+            # The touchdown limits are judged on the pre-impact sample. KSP's
+            # post-contact angular response is a collision/suspension transient,
+            # not an action or training target; the stable window only requires
+            # continuous contact.
+            episode.stable_time_s += dt_s
+            if episode.stable_time_s + 1e-9 >= safety["stable_window_s"]:
+                episode.status = "safe_landing"
+                episode.done = True
 
         if not episode.done and not episode.contact:
             if observation.main_engine_fuel <= 0.0:

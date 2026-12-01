@@ -70,11 +70,11 @@ KSP `SpaceCenter.load` currently zeroes vessel angular velocity. The runtime pat
 
 A safe landing requires all of the following:
 
-- Touchdown speed, tilt and angular velocity within limits.
+- Touchdown speed, tilt and angular velocity within limits, evaluated on the first pre-impact sample.
 - Stable observation for 5 s after touchdown.
 - The vessel survives and the relevant parts remain intact.
 
-The limits are 2.0 m/s for total touchdown speed, 10° for tilt, 0.2 rad/s for the angular-speed norm and 5.0 m for the target radius. The shared angular-speed threshold is stored in degrees/s. KSP contact detection and damage checks still require validation.
+The limits are 2.0 m/s for total touchdown speed, 10° for tilt, 0.2 rad/s for the angular-speed norm and 5.0 m for the target radius. The shared angular-speed threshold is stored in degrees/s. The first contact uses the last airborne sample as its pre-impact state. Post-contact collision, suspension and angular transients are not training targets and do not reclassify that first touchdown; later recontacts are recorded, while the 5 s stability window still requires continuous contact. KSP damage checks remain to be validated.
 
 Metric definitions:
 
@@ -106,7 +106,7 @@ The following MUST remain marked `TBD` until a decision is recorded:
 - Lander model and its mass/inertia/engine/RCS parameters.
 - Reset construction, numeric acceptance margin and achievable readback residuals.
 - Final craft-specific body mapping, actuator axes/scaling and physical calibration.
-- Touchdown-detection tolerance, whether safety limits use the pre-impact or post-contact sample, and the mapping from KSP contact signals to an uninterrupted stable interval.
+- Touchdown-detection tolerance and the mapping from KSP contact signals to an uninterrupted stable interval.
 - KSP interaction budget and per-group simulator budget.
 - OOD perturbation ranges.
 - Observation normalization and action scaling.
