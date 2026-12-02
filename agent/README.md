@@ -77,6 +77,14 @@ python tests/check_ksp_checkpoint.py --checkpoint "$new_run/guidance/policy.pt" 
 
 只研究想象训练本身时，使用[每米 2 分的配方](configs/s3_apollo_2_per_m.json)运行三种子入口即可。该配方通过了原 S3 的固定验证与测试门槛。两种方案的耗料、触地速度和封存测试结果见[验证记录](../docs/validation.md)。
 
+复核训练与水平增益各自的作用时，用相同的测试初态评估每个种子的克隆策略和末轮策略，分别关闭和启用同一组增益。以下命令复现根种子 2059 的 100 个测试初态，沿用上文的 `new_run`。
+
+```sh
+python -c 'from pathlib import Path; import sys; from mun_lander import SimConfig; from mun_agent.nominal import prepare_manifest; prepare_manifest(Path(sys.argv[1]), "test", seed=2059, episodes=100, config=SimConfig.load_default())' "$new_run/attribution-starts.json"
+python agent/scripts/compare_apollo_guidance.py --run "$new_run/seed-31" --run "$new_run/seed-32" --run "$new_run/seed-33" \
+  --test "$new_run/attribution-starts.json" --out "$new_run/gain-attribution"
+```
+
 ### 使用导出的策略在游戏中运行
 
 在 KSP 主机上使用同一版代码和导出的 `policy.pt`。安装固定版本的 kRPC，加载包含 Apollo 基座的存档并打开 kRPC 服务。若要重建或取回基座，请按[基座恢复说明](../docs/apollo-base-recovery.md)操作。
