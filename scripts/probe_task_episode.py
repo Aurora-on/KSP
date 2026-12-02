@@ -17,9 +17,11 @@ Example:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -29,7 +31,7 @@ import numpy as np
 sys.dont_write_bytecode = True
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-for path in (PROJECT_ROOT, PROJECT_ROOT / "simulator" / "src"):
+for path in (PROJECT_ROOT, PROJECT_ROOT / "simulator" / "src", PROJECT_ROOT / "agent" / "src"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
@@ -97,6 +99,7 @@ def _summary(records: list[dict[str, Any]], terminal: dict[str, Any]) -> dict[st
         return {"steps": 0, "terminal": terminal}
     times = [record["ut_delta_s"] for record in records if record["ut_delta_s"] is not None]
     ticks = [record["physics_ticks"] for record in records]
+    wall = [record["wall_time_s"] for record in records if record.get("wall_time_s") is not None]
     return {
         "steps": len(records),
         "terminal": terminal,
@@ -110,9 +113,76 @@ def _summary(records: list[dict[str, Any]], terminal: dict[str, Any]) -> dict[st
             "max": max(ticks) if ticks else None,
             "total": sum(ticks) if ticks else 0,
         },
+        "wall_time_s": {
+            "min": min(wall) if wall else None,
+            "max": max(wall) if wall else None,
+            "mean": sum(wall) / len(wall) if wall else None,
+            "total": sum(wall) if wall else None,
+        },
         "final_clearance_m": records[-1]["clearance_m"],
         "final_speed_m_s": records[-1]["speed_m_s"],
         "final_main_engine_fuel_kg": records[-1]["main_engine_fuel_kg"],
+    }
+
+
+def _write_replay(
+    replay_dir: Path,
+    *,
+    observations: list[list[float]],
+    actions: list[list[float]],
+    rewards: list[float],
+    terminated: list[bool],
+    truncated: list[bool],
+    durations: list[float],
+    trace_records: list[dict[str, Any]],
+    metadata: dict[str, Any],
+) -> dict[str, Any]:
+    from mun_agent.replay import Episode, Replay
+
+    replay_dir.mkdir(parents=True, exist_ok=True)
+    episode = Episode(
+        obs=np.asarray(observations, dtype=np.float32),
+        action=np.asarray(actions, dtype=np.float32),
+        reward=np.asarray(rewards, dtype=np.float32),
+        terminated=np.asarray(terminated, dtype=bool),
+        truncated=np.asarray(truncated, dtype=bool),
+        dt=np.asarray(durations, dtype=np.float32),
+    )
+    replay_path = replay_dir / "replay.npz"
+    Replay([episode]).save(replay_path)
+    trace_path = replay_dir / "trace.jsonl"
+    trace_path.write_text(
+        "".join(
+            json.dumps(record, ensure_ascii=False, allow_nan=False, default=str)
+            + "\n"
+            for record in trace_records
+        ),
+        encoding="utf-8",
+    )
+    replay_hash = hashlib.sha256(replay_path.read_bytes()).hexdigest()
+    record = {
+        **metadata,
+        "schema_version": 1,
+        "source": "ksp",
+        "split": "adapter_calibration",
+        "episodes": 1,
+        "steps": len(actions),
+        "reward_defined": False,
+        "reward_note": "KSP reward is undefined; replay stores finite zeros.",
+        "replay_file": replay_path.name,
+        "trace_file": trace_path.name,
+        "replay_sha256": replay_hash,
+    }
+    (replay_dir / "collection.json").write_text(
+        json.dumps(record, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    return {
+        "directory": str(replay_dir.resolve()),
+        "replay": str(replay_path.resolve()),
+        "trace": str(trace_path.resolve()),
+        "replay_sha256": replay_hash,
+        "steps": len(actions),
     }
 
 
@@ -127,6 +197,7 @@ def main() -> int:
     parser.add_argument("--policy", choices=("zero", "scripted"), default="zero")
     parser.add_argument("--max-steps", type=int, default=900)
     parser.add_argument("--record-ticks", action="store_true")
+    parser.add_argument("--replay-dir", type=Path)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
@@ -154,6 +225,7 @@ def main() -> int:
         "reset": None,
         "records": [],
         "summary": None,
+        "replay": None,
         "restored": None,
     }
 
@@ -232,19 +304,30 @@ def main() -> int:
         if controller is not None:
             controller.reset()
 
+        observations = [_vector(observation.as_vector())]
+        actions: list[list[float]] = []
+        rewards: list[float] = []
+        terminated_flags: list[bool] = []
+        truncated_flags: list[bool] = []
+        durations: list[float] = []
+        trace_records: list[dict[str, Any]] = []
         terminal: dict[str, Any] = {"status": None, "limit_reached": True}
         with env.control_session():
             observation, decision_ut, _ = env.observe_episode_start()
             report["first_decision_ut_s"] = decision_ut
             report["first_decision_obs"] = list(observation.as_vector())
             for index in range(args.max_steps):
+                observation_before = _vector(observation.as_vector())
                 action_values = _policy_action(args.policy, observation, controller)
+                step_started = time.perf_counter()
                 result = env.step(Action.from_simulator_vector(action_values))
+                wall_time_s = time.perf_counter() - step_started
                 observation = result.observation
                 info = result.info
                 record = {
                     "step": index,
                     "action": _vector(action_values),
+                    "wall_time_s": wall_time_s,
                     "ut_start_s": info.get("ut_start_s"),
                     "ut_end_s": info.get("ut_end_s"),
                     "ut_delta_s": info.get("ut_delta_s"),
@@ -256,6 +339,9 @@ def main() -> int:
                     "touchdown": info.get("touchdown"),
                     "last_touchdown": info.get("last_touchdown"),
                     "situation": info.get("situation"),
+                    "part_count": info.get("part_count"),
+                    "leg_count": info.get("leg_count"),
+                    "broken_legs": info.get("broken_legs"),
                     "clearance_m": observation.position_m[2],
                     "speed_m_s": _norm(observation.velocity_m_s),
                     "vertical_speed_m_s": observation.velocity_m_s[2],
@@ -267,11 +353,32 @@ def main() -> int:
                     "terminated": result.terminated,
                     "truncated": result.truncated,
                     "vessel_destroyed": info.get("vessel_destroyed"),
+                    "damage_detected": info.get("damage_detected"),
+                    "damage_reason": info.get("damage_reason"),
                     "observation_stale": info.get("observation_stale"),
                 }
                 if args.record_ticks:
                     record["tick_samples"] = list(info.get("tick_samples") or ())
                 report["records"].append(record)
+                actions.append(_vector(action_values))
+                rewards.append(float(result.reward) if result.reward is not None else 0.0)
+                terminated_flags.append(bool(result.terminated))
+                truncated_flags.append(bool(result.truncated))
+                durations.append(float(info.get("ut_delta_s") or 0.0))
+                observations.append(_vector(observation.as_vector()))
+                trace_records.append(
+                    {
+                        "step": index,
+                        "observation": observation_before,
+                        "action": _vector(action_values),
+                        "reward": result.reward,
+                        "terminated": bool(result.terminated),
+                        "truncated": bool(result.truncated),
+                        "dt_s": info.get("ut_delta_s"),
+                        "wall_time_s": wall_time_s,
+                        "info": info,
+                    }
+                )
                 if index % 25 == 0 or result.terminated or result.truncated:
                     print(
                         f"[{index:03d}] clearance={record['clearance_m']:.3f} m, "
@@ -289,9 +396,39 @@ def main() -> int:
                         "safe_in_target": info.get("safe_in_target"),
                         "landing_error_m": info.get("landing_error_m"),
                         "touchdown": info.get("touchdown"),
+                        "vessel_destroyed": info.get("vessel_destroyed"),
+                        "damage_detected": info.get("damage_detected"),
+                        "damage_reason": info.get("damage_reason"),
                         "limit_reached": False,
                     }
                     break
+
+        if args.replay_dir is not None:
+            if terminal.get("status") is None:
+                print(
+                    "WARNING: replay not written because the episode did not terminate",
+                    file=sys.stderr,
+                )
+            else:
+                report["replay"] = _write_replay(
+                    args.replay_dir,
+                    observations=observations,
+                    actions=actions,
+                    rewards=rewards,
+                    terminated=terminated_flags,
+                    truncated=truncated_flags,
+                    durations=durations,
+                    trace_records=trace_records,
+                    metadata={
+                        "config": str(args.config),
+                        "base_save": base_save,
+                        "policy": args.policy,
+                        "vessel": report.get("vessel"),
+                        "reset": report.get("reset"),
+                        "terminal": terminal,
+                    },
+                )
+                print(f"replay: {report['replay']['directory']}")
 
         report["summary"] = _summary(report["records"], terminal)
         print(

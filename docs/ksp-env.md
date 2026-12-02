@@ -2,8 +2,8 @@
 
 The Apollo profile specifies the descent save, the right-handed ENU frame,
 contact-patch clearance and normalized control inputs. The controlled episode
-runs at 10 Hz of game time. The adapter team's five-start scripted smoke run
-and the remaining acceptance conditions are recorded in [validation.md](validation.md)
+runs at 10 Hz of game time. The scripted controller passed two runs on 20 runtime starts and two runs
+on five fixed regression snapshots. The remaining acceptance conditions are recorded in [validation.md](validation.md)
 and [status.md](status.md).
 
 The adapter lives in `ksp_env/`; [`scripts/`](../scripts) keeps operational
@@ -76,7 +76,7 @@ The nominal task profile now points at the Apollo-like base
 `Mun landing-apollo-candidate-140p5-100m-legs` with
 `[action].rcs_semantics = "normalized_input"`. Its reset policy uses runtime
 `Debug` states for the training distribution and a fixed snapshot bank for
-repeatable evaluation; the fixed bank has not yet been generated. A task-profile
+repeatable evaluation. Five saved states from the seed-33 runtime sequence form a regression bank. Formal evaluation requires a separate held-out bank. A task-profile
 reset plus one zero-action `0.1 s` step was exercised live with five physics
 ticks. This is still a mechanical check, not a task landing. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the target coordinate is in the normative config.
 
@@ -86,8 +86,7 @@ reflects it to the simulator's right-handed ENU target frame
 task body frame: `KSP +X -> task +X`, `+Y -> task +Z`, `+Z -> task +Y`.
 The position z is contact-patch clearance; the adapter subtracts the lowest
 deployed-leg point from `Flight.surface_altitude` and still records that offset
-as calibration telemetry. The final craft-specific body mapping still needs
-confirmation after actuator calibration.
+as calibration telemetry. Reversible pulses on the Apollo craft verified the action-axis signs. The measured gains are specific to that craft.
 
 ```python
 env = KSPEnv.from_config("configs/ksp_mun_test.toml")
@@ -174,30 +173,37 @@ landing error and touchdown speed. This intentionally crashes the base craft;
 the base is reloaded and paused afterwards. It exercises contact semantics,
 not a safe landing.
 
-The raw 0.02 s trace shows that `Vessel.situation` and `Leg.is_grounded` are
-post-physics KSP signals: they can remain airborne through the first clearance
-crossing and switch after the collision has reversed the velocity. kRPC 0.7.0
-passes those KSP values through directly, so the lag is not a transport cache.
-The 14-wide observation still clamps contact-patch clearance to zero, but the
-episode detector now retains the unclamped
-`Flight.surface_altitude - contact_offset` value, triggers on its first
-non-positive sample, and records the last airborne sample as the pre-impact
-state. Situation and leg grounding are confirmation, not the primary trigger.
+The raw 0.02 s free-fall trace shows that `Vessel.situation` and
+`Leg.is_grounded` are post-physics KSP signals: they can remain airborne through
+the first clearance crossing and switch after the collision has reversed the
+velocity. kRPC 0.7.0 passes those KSP values through directly, so the lag is not
+a transport cache. The 14-wide observation still clamps contact-patch clearance
+to zero, but the episode detector retains the unclamped
+`Flight.surface_altitude - contact_offset` value. Contact is triggered by
+whichever leads: the first non-positive clearance sample, a landed/splashed
+situation, or a grounded leg. A low-speed scripted landing showed the
+grounded-leg signal leading the clearance crossing by `0.96 s`; the last
+airborne sample remains the pre-impact state.
 
 ## Task-profile episode probe
 
 `scripts/probe_task_episode.py` runs the frozen task profile end to end without
 simulator physics. It records reset metadata, every 10 Hz step's measured UT
-delta and tick count, clearance, fuel, status and terminal flags. `--execute`
-is required; `--policy zero` is the mechanical baseline and `--policy scripted`
-uses the simulator's external `ScriptedController` as a test policy, not an
-autopilot inside the environment.
+delta, wall time and tick count, clearance, fuel, status and terminal flags.
+`--record-ticks` retains raw per-tick telemetry; `--replay-dir` writes a local
+agent-compatible `replay.npz` plus JSONL trace. Replays are marked
+`source=ksp`, `split=adapter_calibration`, `reward_defined=false` and are not
+training data. `--execute` is required; `--policy zero` is the mechanical
+baseline and `--policy scripted` uses the simulator's external
+`ScriptedController` as a test policy, not an autopilot inside the environment.
+`scripts/analyze_contact.py` summarizes contact offset, grounding/landed lag,
+rebound and recontact from a report with tick samples.
 
 ```sh
 .venv/bin/python scripts/probe_task_episode.py --execute   --policy zero --output reports/task-episode-zero.json
 .venv/bin/python scripts/probe_task_episode.py --execute   --policy scripted --output reports/task-episode-scripted.json
   # Fixed low-altitude fixture:
-  .venv/bin/python scripts/probe_task_episode.py --execute   --base-save "Mun landing-apollo-low-20m-probe"   --restore-save "Mun landing-apollo-candidate-140p5-100m-legs"   --policy scripted --output reports/task-episode-low-snapshot.json
+  .venv/bin/python scripts/probe_task_episode.py --execute   --base-save "Mun landing-apollo-low-20m-probe"   --restore-save "Mun landing-apollo-candidate-140p5-100m-legs"   --policy scripted --record-ticks   --replay-dir reports/ksp-replay-low   --output reports/task-episode-low-snapshot.json
 ```
 
 The script reloads the Apollo base and leaves the game paused after each run.
@@ -270,8 +276,9 @@ initial-state envelope; it does not require `observed == requested`. Record the
 residuals and reset time. A state that remains outside the envelope after the
 allowed best-effort attempts is a reset failure, not a task outcome. Use the
 persisted fixed bank when a comparison needs stable starts, and record the
-observed start actually used. Final craft-identity checking remains pending a
-frozen craft name.
+observed start actually used. The Apollo vessel name, source craft and save
+hashes, and loaded part-name fingerprint are recorded in the
+[asset manifest](../configs/ksp_assets.toml) for checking restored craft.
 
 `KSPEnv.reset(initial_state=...)` returns the check in
 `ResetInfo.initial_state_check` (per-field checks, observed tilt, angular speed
@@ -454,13 +461,20 @@ action applied and releases the tick at the end of the interval. Game time can
 then advance before the next call. Record that gap separately when inspecting
 standalone traces.
 
-The detector uses the first crossing of unclamped contact-patch clearance
-and checks vessel situation and grounded legs. First touchdown keeps the last
-airborne speed, tilt and angular speed. Later recontacts are logged. The
-stability counter requires continuous contact. Structural damage, including
-broken legs, part loss and breakup into debris, takes precedence over success.
-A boundary exit is checked before airborne fuel exhaustion and timeout.
+Contact begins at the first tick with a nonpositive unclamped contact-patch clearance,
+a grounded leg, or a landed/splashed vessel situation. In the low-speed Apollo
+probe the leg flag led the clearance crossing by 0.96 s. The detector uses the
+last airborne sample for first-touch speed, tilt and angular speed. Later
+recontacts are recorded and the stability window requires continuous contact.
 
+The episode records part count, leg count and the number of broken legs.
+Part loss, leg loss, a broken leg or vessel destruction takes precedence over
+success, sets `damage_detected` and records `damage_reason` as `part_loss`,
+`leg_loss`, `broken_leg` or `vessel_destroyed`. Damage observed on the next
+tick of an already identified crash is also recorded. See the
+[task contract](task-spec.md) and [live calibration results](validation.md).
+
+A boundary exit is checked before airborne fuel exhaustion and timeout.
 `crash`, `safe_landing` and `fuel_exhausted` terminate the episode.
 `timeout` and `out_of_bounds` truncate it. Reward can be enabled per
 environment. Further steps raise `EpisodeDoneError` until the next reset.

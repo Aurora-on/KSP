@@ -604,7 +604,7 @@ class StepSequencingTests(unittest.TestCase):
         self.assertFalse(result.truncated)
         self.assertTrue(result.info["episode_evaluated"])
         self.assertEqual(result.info["status"], "crash")
-        self.assertEqual(result.info["damage_reason"], "broken_legs")
+        self.assertEqual(result.info["damage_reason"], "broken_leg")
         self.assertTrue(result.info["damage_detected"])
         self.assertTrue(result.info["contact"])
 
@@ -989,7 +989,7 @@ class StepSequencingTests(unittest.TestCase):
         self.assertEqual(result.info["dt_s"], 0.)
         self.assertEqual(result.reward, -70.)
         self.assertFalse(result.info["action_applied"])
-        self.assertEqual(result.info["damage_reason"], "broken_legs")
+        self.assertEqual(result.info["damage_reason"], "broken_leg")
         self.assertTrue(result.terminated)
         self.assertTrue(result.info["in_target"])
         self.assertFalse(result.info["is_success"])

@@ -863,11 +863,12 @@ class KSPEnv:
         velocity = observation.velocity_m_s
         tilt = self._tilt_deg(observation.attitude_quaternion)
         surface_altitude = float(flight.surface_altitude)
+        situation = _enum_name(vessel.situation)
         return ContactSample(
-            **vars(self._integrity_sample(vessel)),
+            **vars(self._integrity_sample(vessel, situation)),
             rcs_fuel_kg=self._rcs_fuel_kg(vessel),
             ut_s=float(ut_s),
-            situation=_enum_name(vessel.situation),
+            situation=situation,
             surface_altitude_m=surface_altitude,
             clearance_m=surface_altitude - self._contact_clearance_offset(vessel, math.radians(tilt)),
             speed_m_s=math.sqrt(sum(value * value for value in velocity)),
@@ -882,7 +883,7 @@ class KSPEnv:
         )
 
     @staticmethod
-    def _integrity_sample(vessel: Any) -> VesselIntegrity:
+    def _integrity_sample(vessel: Any, situation: str) -> VesselIntegrity:
         parts = vessel.parts
         legs = parts.legs
         return VesselIntegrity(
@@ -891,20 +892,22 @@ class KSPEnv:
             grounded_legs=sum(leg.is_grounded for leg in legs),
             broken_legs=sum(_enum_name(leg.state) == "broken" for leg in legs),
             vessel_type=_enum_name(getattr(vessel, "type", "")),
-            vessel_destroyed=bool(getattr(vessel, "vessel_destroyed", False)),
+            vessel_destroyed=(bool(getattr(vessel, "vessel_destroyed", False))
+                              or situation == "destroyed"),
         )
 
     _tilt_deg = staticmethod(tilt_deg)
 
     def _tick_sample(self, conn: Any, vessel: Any, ut: float, episode: EpisodeState | None) -> dict[str, Any]:
-        integrity = self._integrity_sample(vessel)
+        situation = _enum_name(vessel.situation)
+        integrity = self._integrity_sample(vessel, situation)
         kinematics = self._kinematics(vessel)
         fuel_kg = self._resource_mass_kg(vessel, self._main_engine_fuel_resources(),
-                                         allow_missing=damage_reason(integrity, episode) is not None)
+                                         allow_missing=damage_reason(episode, integrity) is not None)
         sample = {
             **vars(integrity),
             "ut_s": ut,
-            "situation": _enum_name(vessel.situation),
+            "situation": situation,
             "rcs_fuel_kg": self._rcs_fuel_kg(vessel),
             "main_engine_fuel": fuel_kg,
             "position_m": kinematics["position_m"],
@@ -1477,6 +1480,9 @@ class KSPEnv:
             self._episode = initialize_episode(
                 ut_s, sample, observation, self._require_safety_config()
             )
+            # reset() returns an observation. The first step must deliver any
+            # initial crash and its terminal reward exactly once, without an action.
+            self._episode.done = False
         except ResetError:
             raise
         except Exception as exc:

@@ -34,14 +34,14 @@ The labels below are the world-model vocabulary. The KSP evaluator still needs a
 |---|---|---|
 | `continue` | false / false | Flying or stabilizing, including an acceptable first touch before 5 s. |
 | `safe_landing` | true / false | Safe touchdown followed by 5 continuous seconds of stable contact. KSP also requires vessel survival and integrity of the relevant parts. |
-| `crash` | true / false | Source simulator detects unsafe motion on impact or during contact. KSP needs agreed impact, stability and damage criteria. |
+| `crash` | true / false | Source simulator detects unsafe motion on impact or during contact. KSP applies the [task safety criteria](task-spec.md) and records part integrity separately. |
 | `timeout` | false / true | Physical episode time limit reached. |
 | `out_of_bounds` | false / true | Source simulator position limit exceeded. KSP bounds and adoption of this outcome remain open. |
 | `fuel_exhausted` | true / false | Source simulator aborts for exhausted main fuel while airborne. Proposed mapping from shared `fuel_exhaustion_abort`. |
 
 The source classifier learns continue/safe/crash and masks the final transition of the three rule-based aborts. An infrastructure incident (`connection_loss`, `reset_failure` or `tick_timeout`) belongs in an attempt log with the last valid UT and error, outside the completed physical outcomes. Keep a partial trace for diagnosis. [Shared failure contract](../configs/mun_landing.toml) · [Training labels](../agent/src/mun_agent/deterministic_fit.py)
 
-The KSP adapter now records a provisional `status`, `contact`, `touchdown`, `stable_time_s`, `terminated` and `truncated` from the unclamped clearance crossing, with `Vessel.situation`/grounded legs as confirmation, and the frozen safety limits. It does not yet validate a task landing: the target coordinate, right-handed frame and contact-patch clearance are recorded, while the named descent save, craft-specific leg offset calibration and KSP damage semantics remain open. Treat these fields as raw calibration evidence until the paired examples below establish the final mapping. [Adapter contract](ksp-env.md)
+The KSP adapter now records a provisional `status`, `contact`, `touchdown`, `stable_time_s`, `terminated` and `truncated` from the unclamped clearance crossing, with `Vessel.situation`/grounded legs as confirmation, and the frozen safety limits. It does not yet validate a task landing: the target coordinate, right-handed frame and contact-patch clearance are recorded, while the named descent save and craft-specific leg offset calibration remain open. Part integrity is recorded as adapter telemetry; task semantics are in [task-spec.md](task-spec.md). Treat these fields as raw calibration evidence until the paired examples below establish the final mapping. [Adapter contract](ksp-env.md)
 
 The source model's `z < 3e-6 m` history feature was calibrated on simulator trajectories. For KSP, compare `Vessel.situation`, terrain-relative clearance corrected for craft/gear geometry, vertical and horizontal speeds, tilt, angular rate and part integrity at matched UTs. Include direct gear-contact telemetry if available and identify missing signals. Label impact from the last pre-impact sample or bracket it between raw ticks, then follow settlement. Compare an upright stationary craft, low hover, first touch, rebound and recontact to measure offsets, noise and delays before choosing a tolerance. Keep these diagnostic signals alongside the raw trace. [Simulator history](../agent/src/mun_agent/interface.py) · [KSP telemetry](ksp-env.md) · [Task safety criteria](task-spec.md)
 
@@ -75,7 +75,7 @@ with TemporaryDirectory() as tmp:
 PY
 ```
 
-The offline run produced `[174, 345]` transitions, one crash and one safe landing, with 521 observation rows and 519 action rows. The same reader opened the local `s1-train` and legacy `m2r-train` collections (200 episodes and 59,362 transitions each, with and without `dt` respectively). Live KSP landing traces, frame calibration and event labeling remain pending.
+The offline run produced `[174, 345]` transitions, one crash and one safe landing, with 521 observation rows and 519 action rows. The same reader opened the local `s1-train` and legacy `m2r-train` collections (200 episodes and 59,362 transitions each, with and without `dt` respectively). Two subsequent live Apollo calibration traces cover a scripted landing and a crash, including physical contact measurements. Both have undefined training reward. Frozen training and test replay still require independent KSP starts. [Calibration record](validation.md)
 
 ## Compare an Apollo recording offline
 

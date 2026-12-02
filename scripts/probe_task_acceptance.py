@@ -221,6 +221,9 @@ def _run_episode(
                 "touchdown_count": info.get("touchdown_count"),
                 "touchdown": info.get("touchdown"),
                 "last_touchdown": info.get("last_touchdown"),
+                "part_count": info.get("part_count"),
+                "leg_count": info.get("leg_count"),
+                "broken_legs": info.get("broken_legs"),
                 "clearance_m": observation.position_m[2],
                 "speed_m_s": _norm(observation.velocity_m_s),
                 "vertical_speed_m_s": observation.velocity_m_s[2],
@@ -230,6 +233,8 @@ def _run_episode(
                 "terminated": result.terminated,
                 "truncated": result.truncated,
                 "vessel_destroyed": info.get("vessel_destroyed"),
+                "damage_detected": info.get("damage_detected"),
+                "damage_reason": info.get("damage_reason"),
                 "observation_stale": info.get("observation_stale"),
             }
             if record_steps:
@@ -260,6 +265,8 @@ def _run_episode(
                     "fuel_used_kg": start_fuel - record["main_engine_fuel_kg"],
                     "touchdown_count": record["touchdown_count"],
                     "vessel_destroyed": record["vessel_destroyed"],
+                    "damage_detected": record["damage_detected"],
+                    "damage_reason": record["damage_reason"],
                     "observation_stale": record["observation_stale"],
                 }
                 break

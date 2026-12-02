@@ -18,6 +18,12 @@ Examples:
         --save-dir "/path/to/saves/Munar landing" \
         --persist-snapshots --count 5 --seed 33 \
         --output reports/initial-state-bank.json
+
+    # Persist only selected indices from the same deterministic sequence.
+    .venv/bin/python scripts/generate_initial_state_bank.py \
+        --save-dir "/path/to/saves/Munar landing" \
+        --persist-snapshots --seed 33 --indices 0,7,10,11,18 \
+        --output reports/fixed-regression-bank.json
 """
 
 from __future__ import annotations
@@ -156,6 +162,11 @@ def main() -> int:
         help="base save; defaults to the selected Apollo-like craft",
     )
     parser.add_argument("--save-dir", type=Path)
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="overwrite persisted snapshots with the same names",
+    )
     parser.add_argument("--prefix", default="Mun landing-bank-140p5")
     parser.add_argument(
         "--persist-snapshots",
@@ -164,6 +175,10 @@ def main() -> int:
     )
     parser.add_argument("--count", type=int, default=5)
     parser.add_argument("--seed", type=int, default=33)
+    parser.add_argument(
+        "--indices",
+        help="comma-separated zero-based sample indices to keep from the seed sequence",
+    )
     parser.add_argument(
         "--altitude-offset-m",
         type=float,
@@ -189,7 +204,21 @@ def main() -> int:
 
     task = load_config(args.task_config)
     scenario = task.raw["scenario"]
-    states = sample_bank(scenario, seed=args.seed, count=args.count)
+    if args.indices:
+        try:
+            selected_indices = sorted(
+                {int(value) for value in args.indices.split(",") if value.strip()}
+            )
+        except ValueError as exc:
+            parser.error("--indices must be comma-separated integers")
+        if not selected_indices or selected_indices[0] < 0:
+            parser.error("--indices must contain non-negative integers")
+        source_count = selected_indices[-1] + 1
+        source_states = sample_bank(scenario, seed=args.seed, count=source_count)
+        states = [source_states[index] for index in selected_indices]
+    else:
+        selected_indices = list(range(args.count))
+        states = sample_bank(scenario, seed=args.seed, count=args.count)
     env = KSPEnv.from_config(args.config)
     entries = []
     report = {
@@ -201,7 +230,8 @@ def main() -> int:
         "task_config": str(args.task_config),
         "base_save": args.base_save,
         "seed": args.seed,
-        "count": args.count,
+        "count": len(states),
+        "indices": selected_indices,
         "debug_pre_compensation": {
             "altitude_offset_m": args.altitude_offset_m,
             "vertical_velocity_offset_m_s": args.vertical_velocity_offset_m_s,
@@ -235,7 +265,9 @@ def main() -> int:
             print(report["errors"][-1], file=sys.stderr)
             return 2
 
-        for index, state in enumerate(states):
+        for position, (index, state) in enumerate(
+            zip(selected_indices, states), start=1
+        ):
             save_name = f"{args.prefix}-{args.seed}-{index:02d}"
             if not args.persist_snapshots:
                 attempts = []
@@ -304,7 +336,7 @@ def main() -> int:
                 entries.append(entry)
                 if entry.get("within_frozen_envelope") is False:
                     report["errors"].append(f"runtime state {index}: observed state outside the frozen envelope after retries")
-                print(f"[{index + 1}/{args.count}] runtime-{index:02d}: clearance={entry.get('observed_surface_altitude_m')} m, within_envelope={entry.get('within_frozen_envelope')}, legs_deployed={bool(entry.get('legs')) and all(leg['deployed'] for leg in entry['legs'])}")
+                print(f"[{position}/{len(states)}] runtime-{index:02d}: clearance={entry.get('observed_surface_altitude_m')} m, within_envelope={entry.get('within_frozen_envelope')}, legs_deployed={bool(entry.get('legs')) and all(leg['deployed'] for leg in entry['legs'])}")
                 continue
             if args.persist_snapshots:
                 attempts = []
@@ -342,7 +374,7 @@ def main() -> int:
                             angular_velocity_rad_s=requested_angular,
                             fill_resources=True,
                             verify=True,
-                            overwrite=attempt > 0,
+                            overwrite=args.overwrite or attempt > 0,
                             save_dir=args.save_dir,
                         )
                         vessel = conn.space_center.active_vessel
@@ -452,7 +484,7 @@ def main() -> int:
                         "after retries"
                     )
                 print(
-                    f"[{index + 1}/{args.count}] {save_name}: "
+                    f"[{position}/{len(states)}] {save_name}: "
                     f"clearance={entry.get('observed_surface_altitude_m')} m, "
                     f"within_clearance={entry.get('clearance_within_range')}, "
                     f"within_envelope={entry.get('within_frozen_envelope')}, "

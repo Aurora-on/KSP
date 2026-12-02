@@ -127,4 +127,19 @@ This resolved the observed false crash where a low-speed first touch
 (`0.419 m/s`, tilt `0.060°`, angular speed `0.0079 rad/s`) was followed by a
 post-contact angular sample above `0.2 rad/s`. With the pre-impact rule, scripted
 runs from the Apollo base and a fixed low-altitude snapshot both reached
-`safe_landing`. Damage and part-survival semantics remain separate work.
+`safe_landing`. Damage and part-survival telemetry are recorded separately; see
+the next section.
+
+## No numeric part-damage threshold (2026-12-02)
+
+The project lead decided that part survival is a presence check, not a separate
+numeric damage threshold. The simulator does not model part damage; within the
+frozen speed/tilt/angular limits, part damage is not expected. KSP continues to
+record part count, leg count, broken legs, `damage_detected` and
+`damage_reason` as integrity telemetry, and any observed structural loss still
+makes the landing unsafe. If damage appears under motion values that already
+satisfy the touchdown limits, it is treated as a KSP/simulator model
+discrepancy to investigate rather than a threshold to tune.
+
+No part-specific impact tolerance, leg damage threshold or KSP-only damage
+acceptance value will be frozen as part of the task contract.

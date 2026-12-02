@@ -8,6 +8,7 @@ import unittest
 from ksp_env.contracts import Observation
 from ksp_env.episode import (
     ContactSample,
+    damage_reason,
     episode_info,
     initialize_episode,
     is_contact,
@@ -41,6 +42,9 @@ def _sample(
     speed_m_s: float,
     situation: str = "sub_orbital",
     grounded_legs: int = 0,
+    part_count: int | None = None,
+    leg_count: int | None = None,
+    broken_legs: int = 0,
 ) -> ContactSample:
     return ContactSample(
         ut_s=ut_s,
@@ -55,6 +59,9 @@ def _sample(
         horizontal_error_m=0.0,
         main_engine_fuel=100.0,
         grounded_legs=grounded_legs,
+        part_count=part_count,
+        leg_count=leg_count,
+        broken_legs=broken_legs,
     )
 
 
@@ -184,6 +191,110 @@ class EpisodeContactTests(unittest.TestCase):
         self.assertEqual(episode.touchdown_count, 2)
         self.assertAlmostEqual(episode.touchdown["speed_m_s"], first_speed)
 
+    def test_part_loss_during_descent_is_a_crash(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(
+                ut_s=1.0, clearance_m=0.5, speed_m_s=0.5,
+                part_count=20, leg_count=4,
+            ),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        update_episode(
+            episode,
+            _sample(
+                ut_s=1.02, clearance_m=0.4, speed_m_s=0.5,
+                part_count=19, leg_count=4,
+            ),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "crash")
+        self.assertTrue(episode.done)
+        self.assertTrue(episode.damage_detected)
+        self.assertEqual(episode.damage_reason, "part_loss")
+
+    def test_part_loss_after_crash_is_still_recorded(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(
+                ut_s=1.0, clearance_m=0.5, speed_m_s=20.0,
+                part_count=20, leg_count=4,
+            ),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        update_episode(
+            episode,
+            _sample(
+                ut_s=1.02, clearance_m=-0.01, speed_m_s=20.0,
+                part_count=20, leg_count=4,
+            ),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "crash")
+        self.assertFalse(episode.damage_detected)
+        update_episode(
+            episode,
+            _sample(
+                ut_s=1.04, clearance_m=0.1, speed_m_s=0.5,
+                part_count=9, leg_count=3,
+            ),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "crash")
+        self.assertTrue(episode.damage_detected)
+        self.assertEqual(episode.damage_reason, "part_loss")
+
+    def test_broken_leg_on_touchdown_is_a_crash(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(
+                ut_s=1.0, clearance_m=0.5, speed_m_s=0.5,
+                part_count=20, leg_count=4,
+            ),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        update_episode(
+            episode,
+            _sample(
+                ut_s=1.02, clearance_m=-0.01, speed_m_s=0.4,
+                grounded_legs=3, part_count=20, leg_count=4, broken_legs=1,
+            ),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "crash")
+        self.assertTrue(episode.done)
+        self.assertTrue(episode.damage_detected)
+        self.assertEqual(episode.damage_reason, "broken_leg")
+
+    def test_initial_broken_leg_is_a_crash(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(
+                ut_s=1.0, clearance_m=0.5, speed_m_s=0.5,
+                part_count=20, leg_count=4, broken_legs=1,
+            ),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        self.assertEqual(episode.status, "crash")
+        self.assertTrue(episode.done)
+        self.assertEqual(episode.damage_reason, "broken_leg")
+
     def test_liftoff_clears_contact_and_tracks_new_airborne_sample(self):
         episode = initialize_episode(
             ut_s=1.0,
@@ -230,6 +341,15 @@ class EpisodeTelemetryTests(unittest.TestCase):
             angular_velocity_rad_s=(0.0, 0.0, 0.0), main_engine_fuel=12.0,
         )
 
+    def test_destroyed_situation_is_retained_in_damage_and_replay_info(self):
+        destroyed = replace(self.flying, situation="destroyed")
+        self.assertEqual(damage_reason(episode=None, sample=destroyed), "vessel_destroyed")
+        episode = initialize_episode(destroyed.ut_s, destroyed, self.obs, self.safety)
+        info = episode_info(episode, destroyed, 10., 10., 0, .1, 10., self.safety)
+        self.assertTrue(episode.done)
+        self.assertTrue(info["vessel_destroyed"])
+        self.assertTrue(info["damage_detected"])
+
     def test_damaged_contact_records_first_contact_position_and_preimpact_motion(self):
         episode = initialize_episode(self.flying.ut_s, self.flying, self.obs, self.safety)
         landed = replace(
@@ -241,7 +361,7 @@ class EpisodeTelemetryTests(unittest.TestCase):
         info = episode_info(episode, landed, 10.0, 10.02, 1, 0.1, 10.0, self.safety)
         self.assertTrue(episode.done)
         self.assertEqual(info["status"], "crash")
-        self.assertEqual(info["damage_reason"], "broken_legs")
+        self.assertEqual(info["damage_reason"], "broken_leg")
         self.assertEqual(info["touchdown_count"], 1)
         self.assertEqual(info["touchdown"]["speed_m_s"], 1.5)
         self.assertEqual(info["landing_error_m"], 4.9)
@@ -253,12 +373,12 @@ class EpisodeTelemetryTests(unittest.TestCase):
     def test_initial_unsafe_contact_keeps_damage_evidence(self):
         initial = replace(self.flying, situation="landed", speed_m_s=3.0, broken_legs=1)
         episode = initialize_episode(initial.ut_s, initial, self.obs, self.safety)
-        self.assertFalse(episode.done)
+        self.assertTrue(episode.done)
         update_episode(episode, initial, self.obs, 0.0, self.safety, horizon_s=90.0)
         self.assertTrue(episode.done)
         self.assertEqual(episode.status, "crash")
         self.assertTrue(episode.damage_detected)
-        self.assertEqual(episode.damage_reason, "broken_legs")
+        self.assertEqual(episode.damage_reason, "broken_leg")
 
 
 if __name__ == "__main__":

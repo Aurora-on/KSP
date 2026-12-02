@@ -157,10 +157,11 @@ def initialize_episode(
     safety: Mapping[str, float],
 ) -> EpisodeState:
     contact = is_contact(sample)
-    # Reset returns only an observation. Evaluate even a damaged or unsafe initial
-    # frame on the first step so its terminal reward and telemetry are delivered once.
+    damage = damage_reason(None, sample)
     status = "flying"
-    if contact:
+    if damage:
+        status = "crash"
+    elif contact:
         status = "stabilizing" if safe_motion(sample, safety) else "crash"
     return EpisodeState(
         started_ut_s=float(ut_s),
@@ -171,25 +172,29 @@ def initialize_episode(
         contact=contact,
         stable_time_s=0.0,
         status=status,
+        done=status == "crash",
+        damage_detected=damage is not None,
+        damage_reason=damage,
         previous_sample=sample,
         last_airborne_sample=None if contact else sample,
         last_observation=observation,
     )
 
 
-def damage_reason(integrity: VesselIntegrity, episode: EpisodeState | None) -> str | None:
-    if integrity.vessel_destroyed:
+def damage_reason(episode: EpisodeState | None, sample: VesselIntegrity) -> str | None:
+    """Classify structural damage from the reset baseline and current telemetry."""
+    if sample.vessel_destroyed or (isinstance(sample, ContactSample) and sample.situation == "destroyed"):
         return "vessel_destroyed"
-    if integrity.vessel_type == "debris":
+    if sample.vessel_type == "debris":
         return "debris"
-    if integrity.broken_legs:
-        return "broken_legs"
+    if sample.broken_legs:
+        return "broken_leg"
     if episode is not None:
-        if (integrity.part_count is not None and episode.initial_part_count is not None
-                and integrity.part_count < episode.initial_part_count):
+        if (sample.part_count is not None and episode.initial_part_count is not None
+                and sample.part_count < episode.initial_part_count):
             return "part_loss"
-        if (integrity.leg_count is not None and episode.initial_leg_count is not None
-                and integrity.leg_count < episode.initial_leg_count):
+        if (sample.leg_count is not None and episode.initial_leg_count is not None
+                and sample.leg_count < episode.initial_leg_count):
             return "leg_loss"
     return None
 
@@ -215,6 +220,12 @@ def update_episode(
         episode.rcs_fuel_used_kg += max(0.0, previous.rcs_fuel_kg - sample.rcs_fuel_kg)
     contact_now = is_contact(sample)
 
+    # Diagnostic traces can supply further samples after a crash. Preserve
+    # structural damage visible only after KSP resolves the collision.
+    if episode.done and episode.status == "crash":
+        damage = damage_reason(episode, sample)
+        if damage:
+            record_damage(episode, damage)
     if not episode.done:
         if episode.status == "crash":
             episode.done = True
@@ -253,7 +264,7 @@ def update_episode(
                 episode.done = True
 
         # Record contact evidence even when damage overrides the landing result on this tick.
-        damage = damage_reason(sample, episode)
+        damage = damage_reason(episode, sample)
         if damage:
             record_damage(episode, damage)
 
@@ -309,7 +320,7 @@ def episode_info(
         "contact": episode.contact,
         "stable_time_s": episode.stable_time_s,
         "touchdown_count": episode.touchdown_count,
-        "vessel_destroyed": vessel_destroyed,
+        "vessel_destroyed": vessel_destroyed or episode.damage_reason == "vessel_destroyed",
         "observation_stale": observation_stale,
         "reward_defined": False,
         "damage_detected": episode.damage_detected,

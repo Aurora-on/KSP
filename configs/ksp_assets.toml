@@ -22,6 +22,19 @@ count = 5
 runtime_states = true
 fixed_bank_generated = false
 
+[runtime_regression]
+# Expanded adapter regression sample; not a training split.
+seed = 33
+count = 20
+scripted_runs = 2
+
+[fixed_regression_bank]
+# Local named saves generated from the same deterministic seed sequence.
+seed = 33
+indices = [0, 7, 10, 11, 18]
+prefix = "Mun landing-regression-140p5"
+saves_are_committed = false
+
 [low_altitude_test]
 # Local, generated from the Apollo base by a scripted descent and saved through
 # SpaceCenter.save. The loaded state is authoritative; the save file is not
@@ -52,6 +65,13 @@ notes = "Gear-deployed base for the original two-stage lander. The observed stat
 vessel_name = "阿卡佩罗-登录器"
 save_name = "Mun landing-apollo-candidate-140p5-100m-legs"
 save_sha256 = "82d5e9305db9005daedc2916e9efa5dd387b56db16fcc2ef15fd3cc9cfb54088"
+craft_file = "Ships/VAB/Apollo lander.craft"
+craft_sha256 = "8a362c2363853e168c671927cc7873846751d190b5bcbb66b39d8724b974e3f8"
+vessel_part_count = 46
+# SHA-256 of sorted part names joined by newline; identifies the loaded vessel structure.
+vessel_part_name_sha256 = "d8c2d16dba78246363444ee23c058f6d91de5c9a734bc1ed0a34e09679370749"
+dry_mass_kg = 2798.500244140625
+wet_mass_kg = 4858.5
 requested_position_m = [0.0, 0.0, 120.0]
 requested_velocity_m_s = [0.0, 0.0, 0.0]
 requested_body_z_direction = [0.0, 0.0, 1.0]
