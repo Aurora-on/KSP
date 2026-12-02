@@ -2,62 +2,34 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
-## 2026-12-02 — Public Apollo inference handoff
+## 2026-12-02 — Apollo S3 policy and clone handoff
 
-The four exported CPU policies comprise the pure S3 seed-33 round-16 policy, the calibrated seed-32 round-24 policy and their corresponding behavior clones. All four matched source actions exactly over 4,874 control frames in total. Each completed the two-transition Fake kRPC replay check without infrastructure errors. The archive includes simulator validation and test manifests of 100 starts each. Downloading the public 334,163-byte ZIP reproduced SHA-256 `6cc485d8cd8a6d20003aeb4a392025e3b8fd0de4a8072134c6cad58a85fd2e29`. [Release](https://github.com/Aurora-on/KSP/releases/tag/apollo-s3-20261202-v1)
+The two CPU inference exports come from the seed-33 S3 policy at round 16 and its behavior clone before online training. On replay, the exports exactly reproduced their source actions on 1,213 and 1,330 frames respectively. Each passed a two-transition Fake kRPC transport check with zero infrastructure errors. The archive includes the fixed simulator validation and test manifests, each with 100 starts. Its 183,903 bytes have SHA-256 `4c3e450e63c914c83b52b811ce77f2f92e21602fc80a8edb6c7aedfeba3d3b35`. A learned-policy flight in KSP remains pending. [Apollo S3 policy and clone](https://github.com/Aurora-on/KSP/releases/tag/apollo-s3-pure-20261202-v1)
 
-## 2026-12-02 — Separating post-training horizontal gains from online training
+## 2026-12-02 — Apollo S3 first-touch training cost
 
-A follow-up simulator comparison used 100 new Apollo starts (test root 2059) shared by all policies. Before scoring, the comparison fixed seeds 31, 32 and 33, their clone and 1-point-per-metre round-24 checkpoints, and the two gain pairs (1, 1) and (1.6, 1.2). There was no further search or checkpoint selection. Each cell used the same 100 starts per seed. All 12 policies landed safely in all 100 cases. The last three columns are means over the three seeds and all starts.
-
-| Policy | Safe in target / 100 by seed (31, 32, 33) | First-touch error (m) | Propellant (kg) | Original return |
-|---|---|---:|---:|---:|
-| Behavior clone | 95, 100, 99 | 1.812 | 78.908 | 86.668 |
-| Behavior clone with fixed gains | 100, 100, 100 | 1.021 | 79.634 | 87.001 |
-| Online round 24 | 92, 98, 92 | 2.526 | 61.264 | 88.737 |
-| Online round 24 with the same gains | 99, 100, 100 | 1.235 | 62.122 | 88.983 |
-
-The fixed gains improved mean targeting error for both families and slightly increased fuel use in both. With identical gains the clone had lower mean landing error, and the online policy used 17.512 kg less propellant on average. The previous 300-start result measures the complete engineering policy. Its calibration gains were tuned on the online family. This fixed-gain comparison measures the effect of transferring the same adjustment to cloning. It does not estimate the best separately tuned clone or isolate the world model from other parts of online training.
-
-## 2026-12-02 — Apollo fuel, landing precision and horizontal guidance
-
-All comparisons in this study use the calibrated six-degree-of-freedom Apollo simulator, the existing 5 m radius and the unchanged simulator reward. The source dataset, pretrained world model, clone initialization for each corresponding seed, and the 24-round training budgets are matched across reward variants. Development runs change the imagined first-touch cost per metre or the way that cost is charged. The gain calibration described below uses additional source-simulator episodes after policy training.
+The compared runs shared the six-degree-of-freedom Apollo simulator, source dataset, pretrained world model, corresponding per-seed clone initialization and 24-round training budget. The cost per metre of horizontal error at the first imagined touchdown varied between runs. Evaluation used the original simulator reward and 5 m target radius.
 
 Training coefficients of 0, 1, 2 and 10 points/m were compared across seeds 31, 32 and 33. An additional 3-point trial used seed 32. All numbers in the following table are round-24 means on the common 100-start validation set, with the range taken over training seeds. The 0-point control includes three crashes at seed 33. Fuel and raw return include every episode.
 
-| Training and export | Seeds | Safe inside 5 m / 100 | Propellant (kg) | Mean miss (m) | Original return |
+| Imagined first-touch cost | Seeds | Safe inside 5 m / 100 | Propellant (kg) | Mean miss (m) | Original return |
 |---|---:|---:|---:|---:|---:|
 | 0 points/m | 3 | 46–57 | 51.50–53.33 | 4.63–5.93 | 83.56–89.48 |
 | 1 point/m | 3 | 88–89 | 60.78–61.55 | 2.49–2.87 | 88.70–88.79 |
 | 2 points/m | 3 | 100 | 75.04–77.16 | 1.61–1.70 | 87.09–87.26 |
 | 3 points/m | 1 | 100 | 85.91 | 1.61 | 86.12 |
 | 10 points/m | 3 | 100 | 108.46–141.81 | 1.33–1.98 | 79.53–83.39 |
-| 1 point/m and calibrated horizontal guidance | 3 | 100 | 61.57–62.45 | 1.09–1.38 | 88.98–89.03 |
 
-The alternative export multiplies the policy's observed horizontal position and velocity inputs by common positive gains, folded into the first affine layer. It leaves the throttle output bias at zero change. Two development banks of 24 and 80 simulator starts were paired across settings. Screening and refinement used 3,312 development rollouts on these 104 distinct starts. Six final gain pairs were compared across all three seeds. Only position ×1.6 and velocity ×1.2 yielded 80/80 safe inside target on each seed. Using predeclared linear interpolation from unit gains at cloning, the 39 scheduled exports then used 3,900 additional validation rollouts. The final checkpoints at seed 31/32/33 used 62.45/61.57/61.61 kg with first-touch speeds of 1.091/1.153/1.116 m/s. All validations had 100/100 safe landings. The lowest counts safely inside target were 98, 100 and 98 respectively. For the 1-point base without calibration the corresponding minima were 85, 86 and 81. These results cover post-training, simulator-assisted selection. The strict S3 candidate uses the separate [2-point training recipe](../agent/configs/s3_apollo_2_per_m.json).
+The [2-point training recipe](../agent/configs/s3_apollo_2_per_m.json) reached 100/100 safe landings inside 5 m at round 24 for seeds 31, 32 and 33. The lowest safe-in-target counts across their scheduled online validations were 97, 99 and 98 respectively. The validation order (safety, safe in target, original return, then round) selected seed 33 at round 16. It passed the original S3 qualification. All four entries below use the fixed simulator manifests and the same seed-33 initialization.
 
-Using the original validation selection order, the calibrated policy selected seed 32 round 24 (export SHA-256 `397e73b9725837af43b0bdf74a87f4b77531de6efed7fee8dd04ff6eb42d57bf`). With 2-point training the selected checkpoint was seed 33 round 16 (SHA-256 `c6b10cecc36d68111982cff9b3e10068cd9cd2017541e6aeb55b9f8a4e218013`). Both fingerprints were frozen before evaluating the separate 300-start bank, the delay condition and the model-parameter tests. The exported calibrated weights passed the two-transition Fake kRPC transport and replay check with zero infrastructure errors. No live KSP flight was performed in this study.
+| Split and policy | Safe / 100 | Safe inside 5 m / 100 | Mean first-touch error (m) | Mean first-touch speed (m/s) | Propellant (kg) | Original return |
+|---|---:|---:|---:|---:|---:|---:|
+| Validation, S3 round 16 | 100 | 100 | 1.441 | 0.826 | 71.838 | 87.579 |
+| Validation, behavior clone | 100 | 98 | 1.476 | 0.607 | 80.612 | 86.463 |
+| Test, S3 round 16 | 100 | 100 | 1.470 | 0.822 | 71.923 | 87.647 |
+| Test, behavior clone | 100 | 100 | 1.525 | 0.605 | 80.682 | 86.537 |
 
-**Original fixed test.** All three calibrated round-24 policies landed safely inside the target on 100/100 starts. The selected calibrated policy scored 89.114, used 61.623 kg and landed safely inside target 100 times. Its corresponding seed-32 clone scored 86.880, used 77.915 kg and landed safely inside target 99 times. The standard S3 report for 2 points/m qualified under the original three-seed rule. Its selected seed-33 policy and its own clone both landed safely in target 100/100 on the fixed test. Raw returns were 87.647 and 86.537, and fuel use was 71.923 kg and 80.682 kg respectively. The 2-point selected policy also exceeded its clone on validation (87.579 vs 86.463).
-
-**Additional unopened test.** All rows use the same 300 starts (root 2028, SHA-256 `52d97ce398d77e98c5cadd7505cb632b5f50337a8a80e8cc4fdef1b4081d7cac`). Each role landed safely 300 times. Fuel is mean total propellant per episode, speed and horizontal error are measured at first contact, and return is the simulator's original reward.
-
-| Frozen policy | Safe inside 5 m / 300 | Mean error (m) | Mean speed (m/s) | Propellant (kg) | Original return |
-|---|---:|---:|---:|---:|---:|
-| 1 point/m and calibrated guidance, seed 32 round 24 | 300 | 1.240 | 1.151 | 61.957 | 88.991 |
-| 2 points/m, seed 33 round 16 | 300 | 1.429 | 0.822 | 72.297 | 87.541 |
-| 10 points/m, validation-selected seed 32 round 1 | 300 | 1.405 | 0.576 | 81.374 | 86.439 |
-| 10 points/m, seed 32 round 24 | 300 | 1.351 | 0.202 | 110.286 | 83.361 |
-| 0 points/m, validation-selected seed 32 round 2 | 295 | 1.927 | 0.769 | 73.302 | 87.290 |
-| 0 points/m, seed 32 round 24 | 185 | 4.440 | 1.563 | 53.663 | 89.414 |
-| Corresponding seed-32 clone | 298 | 1.646 | 0.644 | 78.288 | 86.737 |
-| Scripted controller | 300 | 1.284 | 0.653 | 77.226 | 86.618 |
-
-Against the selected 10-point policy, the recommended policy used less propellant on all 300 matched starts. The paired mean saving was 19.417 kg (95% paired bootstrap interval 19.316–19.514 kg). Mean error fell 0.165 m. First contact was faster, with a measured maximum of 1.341 m/s and maximum miss of 2.548 m for the recommended policy. On the previously illustrated validation start 047, the 10-point round-24 policy first touched at 37.58 s, 1.63 m from centre and used 102.30 kg over the episode. The final calibrated policy first touched at 18.75 s, 1.12 m from centre and used 56.32 kg. Its 1-point base at the same seed and round first touched at 18.89 s, 4.58 m from centre and used 55.18 kg.
-
-**Sensitivity of the frozen policy.** On the same 300 starts with 20 ms throttle delay the calibrated policy remained 300/300 safely in target, using 61.992 kg at mean first-touch speed 1.151 m/s. Its clone achieved 298/300. A separate bank of 40 starts (root 2032) was reused for nominal conditions and eight one-at-a-time variations in initial wet mass, inertia, maximum thrust or gravity at 0.8× and 1.2×. The calibrated policy was 40/40 safely in target in each condition. The clone achieved 39/40 inside target at 0.8× thrust and 40/40 in the other conditions. These are simulator-only measurements with singly varied parameters.
-
-Reconstructing the selected inference file from the source checkpoint and the frozen gains reproduced the exact exported bytes. The final code passed the adapter suite (146 run, 3 skipped), simulator suite (66 passed) and agent suite (200 passed, 1 skipped). The engineering export checks the scheduled validation rounds and matches every source checkpoint against its run provenance before scoring.
+The same S3 policy was frozen before a separate 300-start simulator test (root 2028, manifest SHA-256 `52d97ce398d77e98c5cadd7505cb632b5f50337a8a80e8cc4fdef1b4081d7cac`). It landed safely inside the target on all 300 starts. Mean first-touch error was 1.429 m, first-touch speed was 0.822 m/s, total propellant use was 72.297 kg, and original return was 87.541.
 
 Two single-seed controls addressed different explanations for the excessive fuel use. In the first, imagined paths still airborne at the end of the 6.4 s window incurred their remaining horizontal distance cost there. At seed 32, round 24, 100/100 landed safely, 98/100 landed safely in target, mean fuel was 115.34 kg, and raw mean return was 82.355. On those same starts the original 10-point recipe achieved 100/100 safe in target using 110.05 kg with a return of 83.387. Across the same 100 near-ground branch states, the apparent return advantage of the late policy fell from about 14 points to 0.83–1.19 when charged at the window boundary. All 100 complete validation flights nevertheless lasted longer and used more propellant than the 10-point control. A terminal cost is a standard way to represent value beyond a finite trajectory window. Here the distance-only approximation was tested empirically. [MIT Underactuated Robotics, trajectory optimization](https://underactuated.mit.edu/trajopt.html)
 

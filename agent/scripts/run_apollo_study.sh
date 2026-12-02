@@ -9,7 +9,7 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
 fi
 cd "$(dirname "$0")/../.."
 study=$1
-policy_config=${2:-agent/configs/s3_apollo.json}
+policy_config=${2:-agent/configs/s3_apollo_2_per_m.json}
 [[ -r "$policy_config" ]] || { echo "Unreadable S3 recipe: $policy_config" >&2; exit 2; }
 command -v mun-agent >/dev/null
 mkdir "$study"

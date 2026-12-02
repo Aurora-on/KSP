@@ -14,7 +14,7 @@ task contract, decision log or validation record. Follow the
 
 ## Apollo simulator and agent
 
-- The pure S3 recipe at 2 points/m passed the original three-seed qualification. Its selected policy achieved 300/300 safe in-target on a separate simulator test using 72.30 kg on average. An engineering variant at 1 point/m used additional simulator episodes to calibrate horizontal guidance and achieved 300/300 using 61.96 kg. Applying the same gains to cloning improved its accuracy too. The calibrated policy passed the Fake kRPC transport check. A learned-policy KSP flight remains pending. [Apollo results](validation.md)
+- Apollo S3 at 2 points/m passed the original three-seed qualification. The selected seed-33 round-16 policy and its behavior clone each landed safely within 5 m on all 100 fixed simulator test starts. The policy used 71.92 kg of propellant on average and the clone used 80.68 kg. On a separate 300-start test, the same policy landed safely in target 300 times, averaging 72.30 kg. Both inference exports passed the Fake kRPC transport check. The learned policy awaits a live KSP flight. [Apollo results](validation.md)
 - The Apollo S1 world model failed the all-altitude motion criterion. Existing Apollo development replays can be used to locate the 15- and 32-step prediction errors before collecting more game data. [World-model diagnostics](validation.md#2026-12-01--frozen-apollo-world-model-evaluation)
 - Four pretraining/imagination combinations have been rehearsed on frozen Mock data. The training and evaluation interfaces track physical interactions, failures and imagined updates separately. The formal KSP comparisons still need a frozen real collection and evaluation bank. [Experiment framework](../agent/docs/OFFLINE_COMPARISON.md)
 

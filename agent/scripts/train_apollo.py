@@ -13,7 +13,7 @@ from mun_agent.policy import load_policy, policy_checkpoint
 ROOT = Path(__file__).resolve().parents[2]
 RECIPES = ROOT / "agent" / "configs"
 APOLLO = ROOT / "simulator" / "configs" / "apollo.json"
-APOLLO_POLICY = RECIPES / "s3_apollo.json"
+APOLLO_POLICY = RECIPES / "s3_apollo_2_per_m.json"
 
 
 def write_json(path, record):
@@ -92,7 +92,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", required=True, type=Path, help="new directory for datasets, checkpoints and logs")
     parser.add_argument("--seed", type=int, default=31)
     parser.add_argument("--policy-config", type=Path, default=APOLLO_POLICY,
-                        help="S3 training recipe (default: calibrated Apollo)")
+                        help="S3 training recipe (default: Apollo, 2 points per metre at first touchdown)")
     parser.add_argument("--device", choices=["cpu", "mps", "cuda", "auto"], default="cpu")
     parser.add_argument("--smoke", action="store_true", help="use a small data and update budget for a wiring check")
     args = parser.parse_args()

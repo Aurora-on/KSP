@@ -57,8 +57,8 @@ Apollo 构型已有质量、主惯量、推力、比冲、燃料容量与三轴 
 - [x] **按实测参数校准 Apollo 模拟器。** 主发动机的一物理帧延迟可单独启用，用于冻结策略的成对测试。支腿偏置和损伤实测见[验证记录](validation.md)。
 - [x] **确定权重和初态清单的共享方式**。采用版本化 GitHub Release。已导出并核验仅推理用的权重和原版验证、测试初态清单。[下载及复核说明](../agent/docs/S3_HANDOFF.md)
 - [x] **文档收尾**。[提案](proposal.md) 与[环境验收表](environment.md) 已区分修订 S3 的模拟器结果、旧配方的超时记录、KSP 机械测试及待验证的动力下降任务。
-- [x] **完成 Apollo 三种子模拟器训练与评估。** 每米 2 分的纯 S3 通过原门槛。水平校准单列工程结果。S1 的全高度运动误差未达门槛。[分项结果](validation.md)
-- [x] **发布 Apollo 试飞权重。** 纯 S3、工程校准策略与两个同种子克隆均已通过导出一致性和 Fake kRPC 检查。压缩包包含两份固定模拟器初态清单。[Apollo 权重与校验值](https://github.com/Aurora-on/KSP/releases/tag/apollo-s3-20261202-v1)
+- [x] **完成 Apollo 三种子模拟器训练与评估。** 每米 2 分的纯 S3 通过原门槛。S1 的全高度运动误差未达门槛。[分项结果](validation.md)
+- [x] **核验 Apollo 试飞权重。** 种子 33 第 16 轮的纯 S3 策略及同种子克隆均已通过导出一致性和 Fake kRPC 检查。归档包含两份固定模拟器初态清单。[Apollo 策略及克隆](https://github.com/Aurora-on/KSP/releases/tag/apollo-s3-pure-20261202-v1)
 
 ### 现在可以推进
 
