@@ -463,8 +463,8 @@ The episode also records part count, leg count and broken legs. A decrease in
 part or leg count, a broken leg, or a destroyed vessel sets `damage_detected`
 and `damage_reason` (`part_loss`, `leg_loss`, `broken_leg` or
 `vessel_destroyed`) and classifies the episode as `crash`. Damage found on the
-tick after an already-classified crash is still recorded. Part-specific damage
-thresholds are not frozen yet.
+tick after an already-classified crash is still recorded. This is a presence
+check, not a numeric damage threshold; the simulator has no part-damage model.
 
 
 ### Reset

@@ -92,9 +92,9 @@ random-task-distribution acceptance run.
 
 Both fixed-snapshot and base runs restored the task base and left the game
 paused. These results verify task-profile reset/step timing, first-touch safety
-and a scripted safe landing. They do not validate the full task distribution,
-damage semantics or policy transfer; the scripted controller is an external
-test policy, not the learned policy.
+and a scripted safe landing. They do not validate the full task distribution or
+policy transfer; part damage remains a presence check, not a numeric threshold.
+The scripted controller is an external test policy, not the learned policy.
 
 ## 2026-12-01 — Runtime initial-state scripted acceptance smoke
 
@@ -181,8 +181,8 @@ the next section.
 
 These results cover a small fixed regression bank, not a formal evaluation
 split or a task-readiness acceptance. The runtime sample's 20/20 result still
-has a wide confidence bound, part-specific damage semantics remain unvalidated,
-and the readiness flags remain false.
+has a wide confidence bound, no numeric part-damage threshold is planned, and
+the readiness flags remain false.
 
 ## 2026-12-02 — Damage detection and craft identity
 
@@ -192,6 +192,13 @@ part count or leg count decreases, a leg is broken, or KSP reports the vessel
 as destroyed. Damage that appears on the tick after an already-classified
 crash is still recorded. The first-touch pre-impact speed/tilt/angular rules
 are unchanged.
+
+The project lead decided not to freeze numeric part-damage thresholds. Part
+survival is an existence check: any observed structural loss makes the
+landing unsafe. The simulator has no part-damage model, so KSP damage is
+reported as an integrity observation; if it appears under motion values that
+already satisfy the touchdown limits, it is a model discrepancy to investigate,
+not a threshold to tune.
 
 A live damage case used a temporary `1 km` drop save created with
 `create_initial_save` (observed `953.04 m`, save SHA-256
@@ -219,8 +226,10 @@ The local asset manifest now records the craft source and loaded structure:
   `d8c2d16dba78246363444ee23c058f6d91de5c9a734bc1ed0a34e09679370749`,
   computed from sorted part names joined by newline.
 
-Damage thresholds, part-specific survival rules and the relationship between
-KSP's craft crash damage settings and the task contract remain open.
+The relationship between KSP's craft crash-damage settings and the task
+contract remains a measurement question. No numeric part-damage or
+part-specific survival thresholds are frozen; the integrity guard only checks
+whether structural loss was observed.
 
 ## 2026-12-01 — Apollo simulator/KSP parity probe
 

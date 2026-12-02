@@ -41,8 +41,8 @@ KSP 数值来自 2026-11-30 的可逆控制探针，用于候选比较，不是�
 - [x] **验证低空 debug 快照创建**：`KSPEnv.create_initial_save` 在 `can_save=False` 时成功保存并回读 10.05 m 快照，固定 body→task 旋转后 task 倾角 0.0014°；零油门触地被识别为 crash。这是 synthetic 测试，不改变任务 ready 标记。
 - [ ] **reset 验收**：observed state 落在冻结初态包络内，记录 requested/observed 残差、实际 UT、存档名和哈希；不要求精确复现 requested。首轮 benchmark 显示命名存档约 5.7 s/次且重复性较好，当前内存 Debug reset 约 6.5 s/次且修正后约 25.9 s/次，暂不替换存档路径。
 - [x] **实现按控制周期步进**。任务 `step` 按游戏 UT 保持动作，保存实际间隔与逐帧原始采样。连续决策使用 `control_session()` 在两次动作之间暂停物理推进，单帧探测使用 `step_tick`。[适配器接口](ksp-env.md#stepping-by-game-time)
-- [ ] **在 KSP 验收任务级 10 Hz 步进**。Apollo task profile 的 zero-action 和 scripted 测试都已逐步测得 `0.1 s` UT delta / 5 physics ticks；scripted base、固定低空 snapshot、seed-33 二十状态 runtime bank 和五状态 fixed regression bank 均达到 `safe_landing`，但仍需正式 runtime/fixed acceptance bank、craft hash、damage 和完整稳定窗口验收。
-- [x] **实现临时回合判定**。基于 unclamped clearance 穿零的触地、最后一个 airborne 样本、稳定窗口、坠毁、超时和燃料耗尽已实现；`Vessel.situation` 和 grounded legs 作为确认。part count / leg count 减少、broken leg 和 destroyed 已作为 `damage_reason` 触发 crash；part-specific 阈值和 live 安全触地标定仍待完成。基础设施错误单独记录。状态名和 `info` 字段与模拟器一致。
+- [ ] **在 KSP 验收任务级 10 Hz 步进**。Apollo task profile 的 zero-action 和 scripted 测试都已逐步测得 `0.1 s` UT delta / 5 physics ticks；scripted base、固定低空 snapshot、seed-33 二十状态 runtime bank 和五状态 fixed regression bank 均达到 `safe_landing`，但仍需正式 runtime/fixed acceptance bank 和完整稳定窗口验收。
+- [x] **实现临时回合判定**。基于 unclamped clearance 穿零的触地、最后一个 airborne 样本、稳定窗口、坠毁、超时和燃料耗尽已实现；`Vessel.situation` 和 grounded legs 作为确认。part count / leg count 减少、broken leg 和 destroyed 已作为 `damage_reason` 触发 crash；不冻结 part-damage 数值阈值，完整性只做存在性检查。live 安全触地标定仍待完成。基础设施错误单独记录。状态名和 `info` 字段与模拟器一致。
 - [ ] **奖励与 Gymnasium 封装**：输出与模拟器相同的 14 维观测、4 维动作和奖励项。
 - [ ] **脚本控制器在 KSP 上按冻结的任务完成着陆**（[开发顺序](roadmap.md) 第 2 步的验收条件）。当前 base、固定低空 snapshot、seed-33 二十状态 runtime bank 和五状态 fixed regression bank 已通过 scripted 测试，但样本规模仍不足以作为正式任务验收。
 - [ ] **采集转移数据**：按智能体的回放格式记录，划分并计算哈希；留出一份供模拟器校准和世界模型检验使用。

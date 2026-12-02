@@ -61,6 +61,8 @@ autopilot_inner_loop = false
 
 [safety]
 # Thresholds are frozen. KSP event and measurement validation is pending.
+# Part damage is a presence check, not a numeric threshold; the simulator has
+# no part-damage model.
 stable_window_s = 5.0
 max_touchdown_speed_m_s = 2.0
 max_touchdown_tilt_deg = 10.0
