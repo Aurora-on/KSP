@@ -2,6 +2,10 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-02 — Public Apollo inference handoff
+
+The four exported CPU policies comprise the pure S3 seed-33 round-16 policy, the calibrated seed-32 round-24 policy and their corresponding behavior clones. All four matched source actions exactly over 4,874 control frames in total. Each completed the two-transition Fake kRPC replay check without infrastructure errors. The archive includes simulator validation and test manifests of 100 starts each. Downloading the public 334,163-byte ZIP reproduced SHA-256 `6cc485d8cd8a6d20003aeb4a392025e3b8fd0de4a8072134c6cad58a85fd2e29`. [Release](https://github.com/Aurora-on/KSP/releases/tag/apollo-s3-20261202-v1)
+
 ## 2026-12-02 — Separating post-training horizontal gains from online training
 
 A follow-up simulator comparison used 100 new Apollo starts (test root 2059) shared by all policies. Before scoring, the comparison fixed seeds 31, 32 and 33, their clone and 1-point-per-metre round-24 checkpoints, and the two gain pairs (1, 1) and (1.6, 1.2). There was no further search or checkpoint selection. Each cell used the same 100 starts per seed. All 12 policies landed safely in all 100 cases. The last three columns are means over the three seeds and all starts.

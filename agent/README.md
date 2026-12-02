@@ -29,6 +29,8 @@ python -m pytest agent/tests -q
 
 ## 在 Apollo 上从训练到游戏运行
 
+如需直接复用已核验的权重，下载 [Apollo S3 交接包](https://github.com/Aurora-on/KSP/releases/tag/apollo-s3-20261202-v1)。包内 `s3-2pt-seed33-r16.pt` 与 `bc-seed33.pt` 是正式纯 S3 和克隆试飞对照。水平校准工程版和种子 32 的克隆另列。使用方法及文件校验值随包提供。
+
 以下命令从仓库根目录运行。训练在六自由度模拟器内完成，脚本控制器生成演示，世界模型用记录的转移拟合，策略先克隆演示动作，再通过想象更新。最终按验证表现选择在线策略，将 CPU 可加载的权重写入 `policy.pt`，同时写出评估结果和包含 SHA-256 的 `export.json`。每次运行使用新输出目录。`export.json` 同时列出计划和实际更新数。完整配方的 24 轮均完成时，`completed_fixed_iterations` 为真。
 
 ```sh
