@@ -40,6 +40,7 @@ def _tick_sample() -> dict:
         "velocity_m_s": [0.0, 0.0, -1.0],
         "attitude_quaternion": [0.0, 0.0, 0.0, 1.0],
         "angular_velocity_rad_s": [0.1, -0.2, 0.3],
+        "main_engine_fuel": 91.5,
         "speed_m_s": 1.0,
         "angular_speed_rad_s": 0.3741657386773941,
         "leg_count": 4,
@@ -57,10 +58,11 @@ class ParityProbeHelperTests(unittest.TestCase):
             np.asarray(_observation().as_vector(), dtype=np.float32),
         )
 
-        tick_state = PARITY._state_from_tick_sample(_tick_sample(), 100.0)
-        np.testing.assert_allclose(tick_state.quaternion, [1.0, 0.0, 0.0, 0.0])
-        np.testing.assert_allclose(tick_state.position, [1.0, 2.0, 3.0])
-        np.testing.assert_allclose(tick_state.angular_velocity, [0.1, -0.2, 0.3])
+        tick = PARITY._tick_sample_vector(_tick_sample())
+        np.testing.assert_allclose(tick[6:10], [1.0, 0.0, 0.0, 0.0])
+        np.testing.assert_allclose(tick[:3], [1.0, 2.0, 3.0])
+        np.testing.assert_allclose(tick[10:13], [0.1, -0.2, 0.3])
+        self.assertEqual(tick[13], 91.5)
 
     def test_quaternion_error_ignores_sign(self):
         base = np.asarray(_observation().as_vector(), dtype=np.float64)

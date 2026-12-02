@@ -76,12 +76,14 @@ def _availability(env: KSPEnv) -> dict[str, Any]:
 
 def _restore_base(env: KSPEnv, base_save: str) -> dict[str, Any]:
     conn = env.connection
-    conn.space_center.load(base_save)
-    conn.krpc.paused = True
+    try:
+        _, _, vessel, _ = env._load_named_save(base_save, timeout_s=env.config.timeout_s)
+    finally:
+        conn.krpc.paused = True
     return {
         "save_name": base_save,
         "paused": bool(conn.krpc.paused),
-        "vessel": conn.space_center.active_vessel.name,
+        "vessel": vessel.name,
     }
 
 
@@ -311,6 +313,9 @@ def main() -> int:
         trace_records: list[dict[str, Any]] = []
         terminal: dict[str, Any] = {"status": None, "limit_reached": True}
         with env.control_session():
+            observation, decision_ut, _ = env.observe_episode_start()
+            report["first_decision_ut_s"] = decision_ut
+            report["first_decision_obs"] = list(observation.as_vector())
             for index in range(args.max_steps):
                 observation_before = _vector(observation.as_vector())
                 action_values = _policy_action(args.policy, observation, controller)

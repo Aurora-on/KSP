@@ -5,12 +5,11 @@ from collections import Counter
 from numbers import Real
 
 import numpy as np
-from mun_lander import LanderEnv
-
-from .sim_config import get_sim_config
+from mun_lander import LanderEnv, SimConfig
 from mun_lander.controller import ScriptedController
 from mun_lander.evaluation import generate_initial_states, validate_manifest
 
+from .sim_config import get_sim_config
 from .replay import Episode, Replay
 
 
@@ -44,7 +43,8 @@ def _apply_hard_landing(action, obs, vehicle, perturbation):
 def _collect_episode(env, start, controller, noise_std, hard_parameters, action_transform=None):
     # A separate RNG stream keeps action noise independent of reset-state draws.
     rng = np.random.default_rng([start["seed"], 1])
-    obs, _ = env.reset(seed=start["seed"], options={"initial_state": start["initial_state"]})
+    obs, reset_info = env.reset(seed=start["seed"], options={"initial_state": start["initial_state"]})
+    first_touchdown_frame = 0 if reset_info.get("contact", False) else None
     observations = [obs.copy()]
     durations = []
     actions, rewards, terminations, truncations = [], [], [], []
@@ -64,6 +64,8 @@ def _collect_episode(env, start, controller, noise_std, hard_parameters, action_
             action = action_transform(action)
         obs, reward, terminated, truncated, info = env.step(action.astype(np.float32))
         observations.append(obs.copy())
+        if first_touchdown_frame is None and info.get("touchdown") is not None:
+            first_touchdown_frame = len(observations) - 1
         actions.append(info["applied_action"].copy())
         rewards.append(reward)
         durations.append(info["dt"])
@@ -84,6 +86,7 @@ def _collect_episode(env, start, controller, noise_std, hard_parameters, action_
     touchdown = info.get("touchdown")
     outcome = {
         "status": info["status"],
+        "first_touchdown_frame": first_touchdown_frame,
         "touchdown_speed": touchdown["speed"] if touchdown is not None else None,
         "touchdown_tilt_deg": touchdown["tilt_deg"] if touchdown is not None else None,
     }
@@ -92,7 +95,7 @@ def _collect_episode(env, start, controller, noise_std, hard_parameters, action_
 
 def collect(*, seed: int, episodes: int, noise_levels: tuple[float, ...],
             random_fraction: float, hard_fraction: float = 0.0, manifest=None,
-            action_transform=None) -> tuple[Replay, dict]:
+            action_transform=None, config: SimConfig | None = None) -> tuple[Replay, dict]:
     """Mix uniform random actions with scripted actions at cycling noise levels.
 
     The hard fraction uses capped near-ground throttle and roll/pitch pulses.
@@ -112,7 +115,7 @@ def collect(*, seed: int, episodes: int, noise_levels: tuple[float, ...],
                                or not math.isfinite(std) or std < 0 for std in noise_levels):
         raise ValueError("noise_levels must contain finite nonnegative standard deviations")
 
-    config = get_sim_config()
+    config = get_sim_config(config)
     if manifest is None:
         manifest = generate_initial_states(config, episodes, seed, split="train")
     validate_manifest(manifest)
@@ -141,7 +144,7 @@ def collect(*, seed: int, episodes: int, noise_levels: tuple[float, ...],
     finally:
         env.close()
     return Replay(collected), {
-        "split": manifest["split"], "seed": seed, "episodes": episodes,
+        "split": manifest["split"], "seed": seed, "episodes": episodes, "source_config": config.to_dict(),
         "noise_levels": list(map(float, noise_levels)), "random_fraction": float(random_fraction),
         "hard_fraction": float(hard_fraction), "status_counts": dict(Counter(r["status"] for r in provenance)),
         "manifest": manifest, "train_manifest_sha256": manifest["sha256"],

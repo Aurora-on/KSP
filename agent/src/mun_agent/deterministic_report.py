@@ -4,7 +4,7 @@ from collections import Counter
 import numpy as np
 import torch
 
-from .interface import episode_features, physical_fields, to_internal_action
+from .interface import episode_features, ground_frames, physical_fields, to_internal_action
 from .task_reward import rule_outcome, task_reward
 from .wm_report import _distribute, _errors, _mean, open_loop_report
 
@@ -49,7 +49,7 @@ def _first_event(probabilities, rules, true_status):
 
 def _score_episode(model, ep, meta, index, spec, mean_fields, tables, impact, samples, reference):
     length = len(ep)
-    features = episode_features(ep.obs, spec)
+    features = episode_features(ep.obs, spec, contact=ep.contact)
     states = torch.as_tensor(features, dtype=reference.dtype, device=reference.device)
     actions = torch.as_tensor(to_internal_action(ep.action), dtype=reference.dtype, device=reference.device)
     status = meta["status"]
@@ -106,9 +106,12 @@ def _score_episode(model, ep, meta, index, spec, mean_fields, tables, impact, sa
             tables[h]["all"][method].add(errors, all_rows)
             tables[h]["near_ground"][method].add(errors, near)
             if h == 1 and method == "deterministic" and status in impact:
-                epsilon = spec["ground_epsilon_m"]
-                contact = (ep.obs[:-1, 2] >= epsilon) & (ep.obs[1:, 2] < epsilon)
-                impact[status].add(errors, contact)
+                ground = ground_frames(ep.obs, spec, ep.contact)
+                crossings = ~ground[:-1] & ground[1:]
+                if ep.contact is not None:
+                    # Telemetry W3 scores only the first observed landing contact.
+                    crossings = crossings & (np.cumsum(crossings) == 1)
+                impact[status].add(errors, crossings)
     return record
 
 
@@ -198,7 +201,7 @@ def deterministic_report(model, replay, spec, *, provenance, train_mean, rssm=No
             "metric_definitions": {
                 "comparison": "All eligible origins. Deterministic and persistence use the real origin. RSSM filters the full real history through that origin before rolling out recorded actions. Train mean is fixed. Score physical errors even after a predicted terminal event.",
                 "near_ground": "W2 uses the true endpoint altitude < 10 m.",
-                "W3": "One-step error on each real crossing from height >= epsilon to < epsilon; group by final episode status.",
+                "W3": "One-step error at the first measured air-to-ground transition. Legacy replay uses each height crossing from >= epsilon to < epsilon. Group by final episode status.",
                 "W4": "From each real origin, predict one successor without observing it. Rule abort overrides corrected argmax. First event only, one-based transition index; a missing event is a miss. Mean nonterminal risk includes every real nonterminal step, also after early model alarms.",
                 "W5": "From L-15, sum 15 nominal-dt model rewards using the incoming survival product, gamma=1, with recorded actions. Compare to the undiscounted sum of real rewards.",
                 "W6": "Absolute error of the diagnostic reward head on every real origin with a predicted successor; mean is MAE.",

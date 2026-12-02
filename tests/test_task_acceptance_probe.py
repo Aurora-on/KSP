@@ -64,14 +64,18 @@ class TaskAcceptanceProbeTests(unittest.TestCase):
                 {"terminal": _terminal("safe_landing", safe_in_target=True, landing_error_m=1.0, fuel_used_kg=2.0)},
                 {"terminal": _terminal("crash", safe_in_target=False, fuel_used_kg=3.0)},
                 {"error": "ResetError: outside envelope"},
+                {"error": "TickError: expired", "error_type": "tick_timeout"},
+                {"terminal": {"status": "max_steps", "limit_reached": True}},
             ]
         )
-        self.assertEqual(aggregate["episodes_attempted"], 3)
+        self.assertEqual(aggregate["episodes_attempted"], 5)
         self.assertEqual(aggregate["episodes_with_terminal"], 2)
         self.assertEqual(aggregate["safe_landing"], 1)
         self.assertEqual(aggregate["safe_in_target"], 1)
         self.assertEqual(aggregate["unsuccessful"], 1)
         self.assertEqual(aggregate["reset_failures"], 1)
+        self.assertEqual(aggregate["other_errors"], 1)
+        self.assertEqual(aggregate["incomplete_attempts"], 1)
         self.assertEqual(aggregate["safe_landing_rate"], 0.5)
         self.assertEqual(aggregate["safe_in_target_rate"], 0.5)
         self.assertEqual(aggregate["status_counts"], {"crash": 1, "safe_landing": 1})

@@ -13,7 +13,7 @@ import math
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Mapping
@@ -42,6 +42,7 @@ from .contracts import (
 from .frames import (
     SURFACE_TO_TARGET,
     Matrix3,
+    inverse_transform_body_angular_velocity,
     matrix_determinant,
     matrix_multiply,
     matrix_transpose,
@@ -51,19 +52,17 @@ from .frames import (
     transform_target_vector,
 )
 from .episode import (
-    ContactSample,
-    EpisodeState,
-    episode_info,
-    initialize_episode,
-    safe_motion,
-    tilt_deg,
-    update_episode,
+    ContactSample, EpisodeState, VesselIntegrity, damage_reason, episode_info, initialize_episode,
+    record_damage, tilt_deg, update_episode,
 )
 from .geometry import Vector3, quaternion_conjugate, rotate_vector
 from .initial_states import InitialState, InitialStateEnvelope
+from .reward import RewardWeights, compute_ksp_reward
 
 if TYPE_CHECKING:  # pragma: no cover - imported lazily at runtime
     import krpc
+
+
 
 
 def _enum_name(value: object) -> str:
@@ -79,8 +78,19 @@ class KSPEnv:
     CI do not need the game or the client package.
     """
 
-    def __init__(self, config: EnvConfig, *, connection: Any | None = None) -> None:
+    def __init__(self, config: EnvConfig, *, connection: Any | None = None,
+                 enable_reward: bool | None = None) -> None:
         self.config = config
+        settings = config.raw.get("reward", {})
+        if not isinstance(settings, dict):
+            raise ConfigurationError("[reward] must be a table")
+        enabled = settings.get("enabled", "reward" in config.raw) if enable_reward is None else enable_reward
+        if not isinstance(enabled, bool):
+            raise ConfigurationError("reward enable flag must be boolean")
+        try:
+            self.reward_weights = RewardWeights(**{k: v for k, v in settings.items() if k != "enabled"}) if enabled else None
+        except (TypeError, ValueError) as exc:
+            raise ConfigurationError(f"invalid reward weights: {exc}") from exc
         self._conn: Any | None = connection
         self._target_frame_cache: Any | None = None
         self._controlled_vessel: Any | None = None
@@ -89,10 +99,13 @@ class KSPEnv:
         self._session_ut: float | None = None
         self._session_vessel: Any | None = None
         self._episode: EpisodeState | None = None
+        self._pending_start: tuple[Any, InitialState | None] | None = None
+        self.last_initial_state_check: dict[str, Any] | None = None
+        self.last_reset_save_name: str | None = None
 
     @classmethod
-    def from_config(cls, path: str | None = None) -> "KSPEnv":
-        return cls(load_config(path))
+    def from_config(cls, path: str | None = None, *, enable_reward: bool | None = None) -> "KSPEnv":
+        return cls(load_config(path), enable_reward=enable_reward)
 
     # ------------------------------------------------------------------
     # Connection lifecycle
@@ -178,6 +191,7 @@ class KSPEnv:
             self._session_ut = None
             self._session_vessel = None
             self._episode = None
+            self._pending_start = None
 
     def __enter__(self) -> "KSPEnv":
         return self.connect()
@@ -274,6 +288,11 @@ class KSPEnv:
                 safety.get("target_radius_m"), "[safety].target_radius_m"
             ),
         }
+        bounds = self.config.raw.get("bounds", {})
+        if not isinstance(bounds, dict):
+            raise ConfigurationError("[bounds] must be a table")
+        for name, default in (("max_horizontal_distance", 1000.0), ("max_altitude", 2000.0)):
+            values[name] = require_number(bounds.get(name, self._scenario_config().get(name, default)), name)
         for name, value in values.items():
             if value <= 0:
                 raise ConfigurationError(f"[safety].{name} must be positive")
@@ -579,7 +598,7 @@ class KSPEnv:
         )
 
     @staticmethod
-    def _contact_clearance_offset(vessel: Any) -> float:
+    def _contact_clearance_offset(vessel: Any, tilt_rad: float = 0.0) -> float:
         """Return the lowest deployed-leg point below the KSP center of mass.
 
         KSP reports the vessel center of mass; the task observation uses the
@@ -589,17 +608,18 @@ class KSPEnv:
         """
 
         offsets = []
-        try:
-            legs = vessel.parts.legs
-        except Exception:
-            legs = []
-        for leg in legs:
-            try:
-                box = leg.part.bounding_box(vessel.reference_frame)
-                offsets.append(max(0.0, -float(box.min[1])))
-            except Exception:
+        for leg in getattr(vessel.parts, "legs", ()):
+            if not getattr(leg, "deployed", True):
                 continue
-        return max(offsets) if offsets else 0.0
+            part = getattr(leg, "part", None)
+            if not hasattr(part, "bounding_box"):
+                continue
+            box = part.bounding_box(vessel.reference_frame)
+            if box is None:
+                continue
+            lower = box.min if hasattr(box, "min") else box[0]
+            offsets.append(max(0.0, -float(lower[1])))
+        return max(offsets, default=0.0) * max(0.0, math.cos(tilt_rad))
 
     def _kinematics(self, vessel: Any) -> dict[str, Any]:
         """Build target-frame kinematics shared by observation and tick sampling."""
@@ -611,15 +631,15 @@ class KSPEnv:
             float(value) for value in vessel.position(frame)
         )
         position_target = transform_target_vector(position_surface)
-        contact_offset = self._contact_clearance_offset(vessel)
+        attitude = transform_attitude_task(
+            tuple(float(value) for value in vessel.rotation(frame)),
+            body_to_task=body_to_task,
+        )
+        contact_offset = self._contact_clearance_offset(vessel, math.radians(self._tilt_deg(attitude)))
         clearance = max(0.0, float(flight.surface_altitude) - contact_offset)
         position = (position_target[0], position_target[1], clearance)
         velocity = transform_target_vector(
             tuple(float(value) for value in vessel.velocity(frame))
-        )
-        attitude = transform_attitude_task(
-            tuple(float(value) for value in vessel.rotation(frame)),
-            body_to_task=body_to_task,
         )
         angular_velocity = self._body_angular_velocity(vessel, body_to_task)
         return {
@@ -635,34 +655,44 @@ class KSPEnv:
             ),
         }
 
-    def _observe_vessel(self, vessel: Any) -> Observation:
-        fuel_resources = self._main_engine_fuel_resources()
-        kinematics = self._kinematics(vessel)
+    @staticmethod
+    def _resource_mass_kg(vessel: Any, names: tuple[str, ...], *, allow_missing: bool) -> float:
         resources = vessel.resources
-        density_by_name: dict[str, float] = {}
-        for resource in resources.all:
-            density_by_name.setdefault(str(resource.name), float(resource.density))
-        fuel_amounts_kg = []
-        for name in fuel_resources:
+        densities = {str(item.name): float(item.density) for item in resources.all}
+        amounts = []
+        for name in names:
             if not resources.has_resource(name):
-                raise VesselError(
-                    f"main-engine resource {name!r} is not present on the vessel"
-                )
-            if name not in density_by_name:
-                raise VesselError(
-                    f"main-engine resource {name!r} has no readable density"
-                )
-            fuel_amounts_kg.append(
-                float(resources.amount(name)) * density_by_name[name]
-            )
+                if allow_missing:
+                    continue
+                raise VesselError(f"main-engine resource {name!r} is not present on the vessel")
+            if name not in densities:
+                raise VesselError(f"resource {name!r} has no readable density")
+            mass = float(resources.amount(name)) * densities[name]
+            if not math.isfinite(mass) or mass < 0:
+                raise VesselError(f"resource {name!r} has invalid mass")
+            amounts.append(mass)
+        return math.fsum(amounts)
 
-        return Observation(
-            position_m=kinematics["position_m"],
-            velocity_m_s=kinematics["velocity_m_s"],
-            attitude_quaternion=kinematics["attitude_quaternion"],
-            angular_velocity_rad_s=kinematics["angular_velocity_rad_s"],
-            main_engine_fuel=math.fsum(fuel_amounts_kg),
-        )
+    def _rcs_fuel_kg(self, vessel: Any) -> float:
+        names = self._observation_config().get("rcs_fuel_resources", ["MonoPropellant"])
+        if (not isinstance(names, (list, tuple)) or
+                any(not isinstance(name, str) or not name.strip() for name in names) or
+                len(names) != len(set(names))):
+            raise ConfigurationError("[observation].rcs_fuel_resources must list distinct resource names")
+        return self._resource_mass_kg(vessel, tuple(names), allow_missing=True)
+
+    @staticmethod
+    def _observation_from_sample(sample: Mapping[str, Any]) -> Observation:
+        return Observation(position_m=sample["position_m"], velocity_m_s=sample["velocity_m_s"],
+                           attitude_quaternion=sample["attitude_quaternion"],
+                           angular_velocity_rad_s=sample["angular_velocity_rad_s"],
+                           main_engine_fuel=sample["main_engine_fuel"])
+
+    def _observe_vessel(self, vessel: Any) -> Observation:
+        data = self._kinematics(vessel)
+        data["main_engine_fuel"] = self._resource_mass_kg(vessel, self._main_engine_fuel_resources(),
+                                                        allow_missing=False)
+        return self._observation_from_sample(data)
 
     # ------------------------------------------------------------------
     # Actions and stepping
@@ -777,6 +807,48 @@ class KSPEnv:
         """Hold the action for the powered-descent interval, or one test tick."""
         return self._step(action, grouped=self.config.raw.get("task") == "powered_descent")
 
+    def observe_episode_start(self, *, require_initial_envelope: bool = False) -> tuple[Observation, float, bool]:
+        """Return the first controlled observation, UT and contact after checking the held state.
+
+        Runtime requests must remain inside the declared envelope at this decision.
+        Named saves record the check for diagnostics; task runs can require it too.
+        """
+        if not self._session_active or not self._tick_held:
+            raise TickError("hold a control session before observing the episode start")
+        episode = self._episode
+        if self._pending_start is None or episode is None:
+            raise ResetError("observe_episode_start requires a fresh reset before any step")
+        reset_vessel, requested = self._pending_start
+        self._pending_start = None
+        if reset_vessel != self._session_vessel:
+            raise ResetError("active vessel changed between reset and the first decision")
+
+        conn = self._require_connection()
+        ut = self._check_session_boundary(conn)
+        elapsed = ut - episode.started_ut_s
+        if elapsed < 0:
+            raise ResetError("game UT moved backwards between reset and the first decision")
+        raw = self._tick_sample(conn, reset_vessel, ut, episode)
+        observation = self._observation_from_sample(raw)
+        sample = self._tick_contact_sample(raw)
+        self._check_session_boundary(conn)
+
+        # Inspect both sampled endpoints before replacing the unheld reset's baselines.
+        previous_contact = episode.contact
+        safety = self._require_safety_config()
+        horizon = self._episode_horizon_s()
+        for telemetry, obs, dt in ((episode.previous_sample, episode.last_observation, 0.0),
+                                   (sample, observation, elapsed)):
+            update_episode(episode, telemetry, obs, dt, safety, horizon)
+            if episode.done or episode.contact != previous_contact:
+                reason = episode.damage_reason or (episode.status if episode.done else "contact changed")
+                raise ResetError(f"physical event before the first decision: {reason}")
+        self.last_initial_state_check = self._check_initial_envelope(
+            observation, requested, required=require_initial_envelope
+        )
+        self._episode = initialize_episode(ut, sample, observation, safety)
+        return observation, ut, self._episode.contact
+
     def step_tick(self, action: Action) -> StepResult:
         """Advance a single measured physics tick for adapter diagnostics."""
         return self._step(action, grouped=False)
@@ -789,47 +861,55 @@ class KSPEnv:
         flight = vessel.flight(frame)
         position = observation.position_m
         velocity = observation.velocity_m_s
-        legs = vessel.parts.legs
+        tilt = self._tilt_deg(observation.attitude_quaternion)
+        surface_altitude = float(flight.surface_altitude)
+        situation = _enum_name(vessel.situation)
         return ContactSample(
+            **vars(self._integrity_sample(vessel, situation)),
+            rcs_fuel_kg=self._rcs_fuel_kg(vessel),
             ut_s=float(ut_s),
-            situation=_enum_name(vessel.situation),
-            surface_altitude_m=float(flight.surface_altitude),
-            clearance_m=(
-                float(flight.surface_altitude)
-                - self._contact_clearance_offset(vessel)
-            ),
+            situation=situation,
+            surface_altitude_m=surface_altitude,
+            clearance_m=surface_altitude - self._contact_clearance_offset(vessel, math.radians(tilt)),
             speed_m_s=math.sqrt(sum(value * value for value in velocity)),
             vertical_speed_m_s=float(velocity[2]),
             horizontal_speed_m_s=math.hypot(velocity[0], velocity[1]),
-            tilt_deg=tilt_deg(observation.attitude_quaternion),
+            tilt_deg=tilt,
             angular_speed_rad_s=math.sqrt(
                 sum(value * value for value in observation.angular_velocity_rad_s)
             ),
             horizontal_error_m=math.hypot(position[0], position[1]),
             main_engine_fuel=observation.main_engine_fuel,
-            grounded_legs=sum(leg.is_grounded for leg in legs),
-            part_count=len(vessel.parts.all),
-            leg_count=len(legs),
-            broken_legs=sum(_enum_name(leg.state) == "broken" for leg in legs),
         )
 
     @staticmethod
-    def _tilt_deg(quaternion: tuple[float, float, float, float]) -> float:
-        """Return the angle between body +z and target-frame +z in degrees."""
-
-        return tilt_deg(quaternion)
-
-    def _tick_sample(self, conn: Any, vessel: Any, ut: float) -> dict[str, Any]:
+    def _integrity_sample(vessel: Any, situation: str) -> VesselIntegrity:
         parts = vessel.parts
         legs = parts.legs
+        return VesselIntegrity(
+            part_count=len(parts.all),
+            leg_count=len(legs),
+            grounded_legs=sum(leg.is_grounded for leg in legs),
+            broken_legs=sum(_enum_name(leg.state) == "broken" for leg in legs),
+            vessel_type=_enum_name(getattr(vessel, "type", "")),
+            vessel_destroyed=(bool(getattr(vessel, "vessel_destroyed", False))
+                              or situation == "destroyed"),
+        )
+
+    _tilt_deg = staticmethod(tilt_deg)
+
+    def _tick_sample(self, conn: Any, vessel: Any, ut: float, episode: EpisodeState | None) -> dict[str, Any]:
+        situation = _enum_name(vessel.situation)
+        integrity = self._integrity_sample(vessel, situation)
         kinematics = self._kinematics(vessel)
+        fuel_kg = self._resource_mass_kg(vessel, self._main_engine_fuel_resources(),
+                                         allow_missing=damage_reason(episode, integrity) is not None)
         sample = {
+            **vars(integrity),
             "ut_s": ut,
-            "situation": _enum_name(vessel.situation),
-            "part_count": len(parts.all),
-            "leg_count": len(legs),
-            "grounded_legs": sum(leg.is_grounded for leg in legs),
-            "broken_legs": sum(_enum_name(leg.state) == "broken" for leg in legs),
+            "situation": situation,
+            "rcs_fuel_kg": self._rcs_fuel_kg(vessel),
+            "main_engine_fuel": fuel_kg,
             "position_m": kinematics["position_m"],
             "surface_altitude_m": kinematics["surface_altitude_m"],
             "velocity_m_s": kinematics["velocity_m_s"],
@@ -846,7 +926,7 @@ class KSPEnv:
         return sample
 
     def _tick_contact_sample(
-        self, sample: Mapping[str, Any], main_engine_fuel: float
+        self, sample: Mapping[str, Any]
     ) -> ContactSample:
         """Convert one raw tick sample into contact-evaluation telemetry."""
 
@@ -855,6 +935,8 @@ class KSPEnv:
         surface_altitude = float(sample["surface_altitude_m"])
         contact_offset = float(sample.get("contact_clearance_offset_m", 0.0))
         return ContactSample(
+            **{key: sample[key] for key in ("part_count", "leg_count", "grounded_legs", "broken_legs",
+                                             "vessel_type", "vessel_destroyed", "rcs_fuel_kg")},
             ut_s=float(sample["ut_s"]),
             situation=sample["situation"],
             surface_altitude_m=surface_altitude,
@@ -865,98 +947,19 @@ class KSPEnv:
             tilt_deg=self._tilt_deg(sample["attitude_quaternion"]),
             angular_speed_rad_s=float(sample["angular_speed_rad_s"]),
             horizontal_error_m=math.hypot(position[0], position[1]),
-            main_engine_fuel=float(main_engine_fuel),
-            grounded_legs=int(sample.get("grounded_legs", 0)),
-            part_count=(
-                int(sample["part_count"]) if sample.get("part_count") is not None else None
-            ),
-            leg_count=(
-                int(sample["leg_count"]) if sample.get("leg_count") is not None else None
-            ),
-            broken_legs=int(sample.get("broken_legs", 0)),
+            main_engine_fuel=sample["main_engine_fuel"],
         )
 
     def _evaluate_result(self, result: StepResult) -> StepResult:
-        """Update the provisional episode state from one advanced step."""
-
-        info = result.info
-        observation = result.observation
-        ut_start = info.get("ut_start_s")
-        ut_end = info.get("ut_end_s")
-        if ut_start is None or ut_end is None:
-            raise TickError("step completed without start/end UT")
-        safety = self._require_safety_config()
-        horizon_s = self._episode_horizon_s()
-        requested_interval = info.get("control_interval_s")
-        actual_interval = float(ut_end) - float(ut_start)
-        if requested_interval is not None:
-            control_interval_s = float(requested_interval)
-            control_hz = 1.0 / control_interval_s
-        else:
-            control_interval_s = None
-            control_hz = 1.0 / actual_interval if actual_interval > 0.0 else 1.0
-
-        raw_samples = info.get("tick_samples")
-        if raw_samples:
-            contact_samples = [
-                self._tick_contact_sample(sample, observation.main_engine_fuel)
-                for sample in raw_samples
-            ]
-        else:
-            contact_samples = [
-                self._contact_sample(observation, float(ut_end))
-            ]
-
-        if self._episode is None:
-            first = contact_samples[0]
-            self._episode = initialize_episode(
-                float(ut_start), first, observation, safety
-            )
-            previous_ut = first.ut_s
-            remaining = contact_samples[1:]
-            if not remaining:
-                remaining = contact_samples
-                previous_ut = float(ut_start)
-        else:
-            previous_ut = (
-                self._episode.previous_sample.ut_s
-                if self._episode.previous_sample is not None
-                else float(ut_start)
-            )
-            remaining = contact_samples
-
-        for sample in remaining:
-            dt_s = float(sample.ut_s) - float(previous_ut)
-            if dt_s < 0.0:
-                raise TickError("tick sample UT moved backwards")
-            update_episode(
-                self._episode, sample, observation, dt_s, safety, horizon_s
-            )
-            previous_ut = sample.ut_s
-
-        episode = self._episode
-        terminated = episode.status in {"safe_landing", "crash", "fuel_exhausted"}
-        truncated = episode.status == "timeout"
-        final_sample = contact_samples[-1]
-        info = episode_info(
-            episode,
-            final_sample,
-            float(ut_start),
-            float(ut_end),
-            int(info["physics_ticks"]),
-            control_interval_s,
-            control_hz,
-            safety,
-        )
-        if raw_samples:
-            info["tick_samples"] = raw_samples
-        return StepResult(
-            observation=observation,
-            reward=result.reward,
-            terminated=terminated,
-            truncated=truncated,
-            info=info,
-        )
+        """Attach the configured reward to a completed physical transition."""
+        if self.reward_weights is None:
+            return result
+        info = dict(result.info)
+        reward, terms = compute_ksp_reward(result.observation, info["step_main_fuel_used_kg"],
+                                           info["step_rcs_fuel_used_kg"], info["dt_s"], info["status"],
+                                           self.reward_weights)
+        info.update(reward_defined=True, reward_terms=terms, reward_version="mun_lander_v1")
+        return replace(result, info=info, reward=reward)
 
     def _step(self, action: Action, *, grouped: bool) -> StepResult:
         conn = self._require_connection()
@@ -966,7 +969,6 @@ class KSPEnv:
             self._require_action_config()
             self._require_observation_config()
             self._require_episode_config()
-            self._require_flight()
             if self._episode is not None and self._episode.done:
                 raise EpisodeDoneError("episode is done; call reset() before another step")
             interval = None
@@ -975,6 +977,7 @@ class KSPEnv:
                 if frequency <= 0 or not math.isfinite(1.0 / frequency):
                     raise ConfigurationError("[scenario].control_hz must define a positive finite interval")
                 interval = 1.0 / frequency
+            self._pending_start = None
             result = self._advance(conn, action, interval)
             result = self._evaluate_result(result)
             if self._session_active:
@@ -982,23 +985,24 @@ class KSPEnv:
             else:
                 self._release_tick(conn)
             return result
-        except VesselError:
+        except VesselError as exc:
             if self._tick_held:
-                self._end_control(conn)
+                self._end_control(conn, exc)
+            active = conn.space_center.active_vessel
+            destroyed = active is None or _enum_name(getattr(active, "type", "")) == "debris"
             if (
                 self._scene() == "flight"
-                and conn.space_center.active_vessel is None
+                and destroyed
                 and self._episode is not None
                 and self._episode.last_observation is not None
             ):
                 episode = self._episode
-                episode.status = "crash"
-                episode.done = True
+                record_damage(episode, "vessel_destroyed" if active is None else "debris")
                 safety = self._require_safety_config()
                 control_interval_s = self._control_interval_s()
                 control_hz = 1.0 / control_interval_s
                 ut_s = (
-                    episode.previous_sample.ut_s
+                    float(episode.previous_sample.ut_s)
                     if episode.previous_sample is not None
                     else episode.started_ut_s
                 )
@@ -1014,12 +1018,11 @@ class KSPEnv:
                     vessel_destroyed=True,
                     observation_stale=True,
                 )
-                return StepResult(
-                    observation=episode.last_observation,
-                    terminated=True,
-                    truncated=False,
-                    info=info,
-                )
+                info["action_applied"] = False
+                if exc.tick_samples:
+                    info["tick_samples"] = list(exc.tick_samples)
+                return self._evaluate_result(StepResult(observation=episode.last_observation,
+                                                        terminated=True, info=info))
             raise
         except BaseException as exc:
             if self._tick_held:
@@ -1039,21 +1042,36 @@ class KSPEnv:
             else:
                 start = self._hold_tick(conn)
                 vessel = self._require_flight()
-            if interval is not None:
-                samples.append(self._tick_sample(conn, vessel, start))
+            safety = self._require_safety_config()
+            horizon = self._episode_horizon_s()
+            # Commit episode state only after the action hold and all samples succeed.
+            episode = replace(self._episode) if self._episode is not None else None
+            raw = self._tick_sample(conn, vessel, start, episode)
+            samples.append(raw)
+            observation = self._observation_from_sample(raw)
+            sample = self._tick_contact_sample(raw)
+            if episode is None:
+                episode = initialize_episode(start, sample, observation, safety)
+            dt_s = start - episode.previous_sample.ut_s
+            if dt_s < 0:
+                raise TickError("tick sample UT moved backwards")
+            update_episode(episode, sample, observation, dt_s, safety, horizon)
+            main_before = episode.main_fuel_used_kg
+            rcs_before = episode.rcs_fuel_used_kg
             if time.monotonic() >= deadline:
                 raise TickError("step exceeded its wall-clock timeout")
             if self._read_ut(conn) != start:
                 raise TickError("tick hold expired before applying action")
-            # A runtime initial-state reset pauses the game after the Debug
-            # writes. Resume only after the tick is held so the first action is
-            # applied at the reset boundary rather than after free drift.
-            if bool(conn.krpc.paused):
-                conn.krpc.paused = False
-            self._write_action(vessel, action)
+            action_applied = not episode.done
+            if action_applied:
+                # Runtime resets can leave KSP paused. Resume at the held decision boundary.
+                if conn.krpc.paused:
+                    conn.krpc.paused = False
+                self._write_action(vessel, action)
             ut = start
             ticks = 0
-            while True:
+            lost_vessel = False
+            while not episode.done:
                 if time.monotonic() >= deadline:
                     raise TickError("step exceeded its wall-clock timeout")
                 if self._read_ut(conn) != ut:
@@ -1063,20 +1081,32 @@ class KSPEnv:
                 tick_dt = next_ut - ut
                 if tick_dt <= 0 or not math.isfinite(tick_dt):
                     raise TickError(f"physics tick did not advance game UT by a finite duration: {tick_dt:g} s")
-                if self._require_flight() != vessel:
-                    raise VesselError("active vessel changed during a step")
                 ticks += 1
                 ut = next_ut
+                if self._scene() != "flight":
+                    raise VesselError("Flight scene left during a step")
+                active = conn.space_center.active_vessel
+                if active != vessel:
+                    debris = _enum_name(getattr(active, "type", "")) == "debris"
+                    if self._episode is None or (active is not None and not debris):
+                        raise VesselError("active vessel changed during a step")
+                    # Keep the last verified frame, but account for UT through destruction.
+                    lost_vessel = True
+                    record_damage(episode, "debris" if debris else "vessel_destroyed")
+                    episode.elapsed_s += tick_dt
+                    if ticks == 1 and observation == self._episode.last_observation:
+                        observation = self._episode.last_observation
+                    break
+                raw = self._tick_sample(conn, vessel, ut, episode)
+                samples.append(raw)
+                observation = self._observation_from_sample(raw)
+                sample = self._tick_contact_sample(raw)
+                update_episode(episode, sample, observation, tick_dt, safety, horizon)
                 if interval is None:
                     break
-                samples.append(self._tick_sample(conn, vessel, ut))
-                # UT is double but KSP's fixed timestep comes from Unity's
-                # float. Allow cumulative rounding without taking a sixth tick.
                 tolerance = min(tick_dt / 4, ticks * math.ulp(ut) + interval * 2**-24)
                 if ut - start >= interval - tolerance:
                     break
-
-            observation = self._observe_vessel(vessel)
             if self._read_ut(conn) != ut:
                 raise TickError("tick hold expired during final observation")
             if time.monotonic() >= deadline:
@@ -1086,22 +1116,28 @@ class KSPEnv:
             raise
         except KSPEnvError:
             raise
+        except (ConnectionError, EOFError) as exc:
+            error = KSPConnectionError(str(exc))
+            error.tick_samples = tuple(samples)
+            raise error from exc
         except Exception as exc:
             error = TickError(str(exc))
             error.tick_samples = tuple(samples)
             raise error from exc
 
-        info = {
-            "ut_start_s": start,
-            "ut_end_s": ut,
-            "ut_delta_s": ut - start,
-            "physics_ticks": ticks,
-            "control_interval_s": interval,
-            "episode_evaluated": False,
-        }
-        if interval is not None:
-            info["tick_samples"] = samples
-        return StepResult(observation=observation, info=info)
+        self._episode = episode
+        duration = interval if interval is not None else ut - start
+        control_hz = 1.0 / duration if duration else None
+        info = episode_info(episode, sample, start, ut, ticks, interval, control_hz, safety,
+                                  vessel_destroyed=lost_vessel or sample.vessel_destroyed or sample.vessel_type == "debris",
+                                  observation_stale=lost_vessel)
+        info.update(action_applied=action_applied,
+                    step_main_fuel_used_kg=episode.main_fuel_used_kg - main_before,
+                    step_rcs_fuel_used_kg=episode.rcs_fuel_used_kg - rcs_before)
+        info["tick_samples"] = samples
+        return StepResult(observation=observation, info=info,
+                          terminated=episode.status in {"safe_landing", "crash", "fuel_exhausted"},
+                          truncated=episode.status in {"timeout", "out_of_bounds"})
 
     # ------------------------------------------------------------------
     # Snapshot creation
@@ -1224,9 +1260,9 @@ class KSPEnv:
         verified = False
         if verify:
             try:
-                conn.space_center.load(save_name)
+                _, _, vessel, _ = self._load_named_save(save_name, timeout_s=self.config.timeout_s)
                 conn.krpc.paused = True
-                observed_observation = self.observe()
+                observed_observation = self._observe_vessel(vessel)
                 observed = self._snapshot_state(observed_observation)
                 verified = True
             except Exception as exc:
@@ -1264,7 +1300,7 @@ class KSPEnv:
     def _load_named_save(
         self, name: str, *, timeout_s: float
     ) -> tuple[float, str, Any, int]:
-        """Load a save and return the start time, scene, vessel and load count."""
+        """Load and verify the Flight scene without modifying the restored vessel's controls."""
 
         conn = self._require_connection()
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)):
@@ -1292,8 +1328,6 @@ class KSPEnv:
             if scene != "flight":
                 raise ResetError(f"save {name!r} loaded scene {scene!r}, expected Flight")
             vessel = self._active_vessel()
-            self._neutralize_controls(vessel)
-            self._controlled_vessel = None
         except ResetError:
             raise
         except Exception as exc:
@@ -1308,13 +1342,13 @@ class KSPEnv:
         conn = self._require_connection()
         frame = self._target_reference_frame()
         body_to_task = self._body_to_task_reflection()
-        offset = self._contact_clearance_offset(vessel)
 
         body_z = initial_state.body_z_direction
         norm = math.sqrt(sum(value * value for value in body_z))
         if norm == 0.0:
             raise ConfigurationError("initial_state.body_z_direction must not be zero")
         body_z = tuple(value / norm for value in body_z)
+        offset = self._contact_clearance_offset(vessel, math.acos(max(-1.0, min(1.0, body_z[2]))))
 
         # Task target -> KSP surface is the same reflection as the inverse.
         position_surface = matrix_vector(
@@ -1330,7 +1364,7 @@ class KSPEnv:
         )
         # KSP Debug.set_direction controls the vessel +Y axis, which is task +Z.
         direction_surface = matrix_vector(SURFACE_TO_TARGET, body_z)
-        angular_ksp_body = transform_body_angular_velocity(
+        angular_ksp_body = inverse_transform_body_angular_velocity(
             initial_state.angular_velocity_rad_s,
             body_to_task=body_to_task,
         )
@@ -1342,11 +1376,10 @@ class KSPEnv:
             conn.debug.set_direction(
                 direction_surface, initial_state.roll_deg, frame
             )
-            # Read the attitude after set_direction; convert desired task-body
-            # rates to surface components for Debug.set_angular_velocity.
-            attitude_surface = tuple(float(value) for value in vessel.rotation(frame))
-            angular_surface = rotate_vector(attitude_surface, angular_ksp_body)
-            conn.debug.set_angular_velocity(angular_surface, frame)
+            # Dual of _body_angular_velocity: both operations use the inertial frame.
+            non_rotating = vessel.orbit.body.non_rotating_reference_frame
+            attitude = tuple(float(v) for v in vessel.rotation(non_rotating))
+            conn.debug.set_angular_velocity(rotate_vector(attitude, angular_ksp_body), non_rotating)
         except Exception as exc:
             raise ResetError(f"could not apply runtime initial state: {exc}") from exc
         finally:
@@ -1374,6 +1407,20 @@ class KSPEnv:
     def _apply_initial_state(self, initial_state: InitialState) -> Observation:
         return self.apply_initial_state(initial_state)
 
+    def _check_initial_envelope(self, observation: Observation, requested: InitialState | None,
+                                *, required: bool = False) -> dict[str, Any] | None:
+        envelope = InitialStateEnvelope.from_scenario(self._scenario_config())
+        if envelope is None:
+            if required:
+                raise ConfigurationError("task episodes require a declared initial-state envelope")
+            return None
+        check = envelope.check(observation, requested)
+        if not check.within_envelope and (requested is not None or required):
+            failed = [field for field, passed in check.checks.items() if not passed]
+            raise ResetError(f"observed state outside the initial-state envelope: {', '.join(failed)}; "
+                             f"residuals={check.residuals}")
+        return check.as_dict()
+
     def reset(
         self,
         *,
@@ -1399,6 +1446,8 @@ class KSPEnv:
         self._require_observation_config()
         self._require_episode_config()
         self._episode = None
+        self._pending_start = None
+        self.last_initial_state_check = None
 
         configured = self._scenario_config().get("save_name")
         name = save_name if save_name is not None else configured
@@ -1412,35 +1461,36 @@ class KSPEnv:
         check = None
         requested = None
         try:
+            required_vessel = self._scenario_config().get("required_vessel_name")
+            if required_vessel is not None:
+                target = self.config.raw["target_body"]
+                if vessel.name != required_vessel or vessel.orbit.body.name != target:
+                    raise ResetError(f"save {name!r} loaded {vessel.name!r} at {vessel.orbit.body.name!r}; "
+                                     f"expected {required_vessel!r} at {target!r}")
+            self._neutralize_controls(vessel)
+            self._controlled_vessel = None
             if initial_state is None:
                 observation = self.observe()
             else:
                 observation = self._apply_initial_state(initial_state)
                 requested = asdict(initial_state)
-                envelope = InitialStateEnvelope.from_scenario(self._scenario_config())
-                if envelope is not None:
-                    check = envelope.check(observation, initial_state)
-                    if not check.within_envelope:
-                        failed = [
-                            field_name
-                            for field_name, passed in check.checks.items()
-                            if not passed
-                        ]
-                        raise ResetError(
-                            "runtime reset observed state outside the initial-state "
-                            f"envelope: {', '.join(failed)}; "
-                            f"residuals={check.residuals}"
-                        )
+                check = self._check_initial_envelope(observation, initial_state)
             ut_s = float(conn.space_center.ut)
             sample = self._contact_sample(observation, ut_s)
             self._episode = initialize_episode(
                 ut_s, sample, observation, self._require_safety_config()
             )
+            # reset() returns an observation. The first step must deliver any
+            # initial crash and its terminal reward exactly once, without an action.
+            self._episode.done = False
         except ResetError:
             raise
         except Exception as exc:
             raise ResetError(str(exc)) from exc
 
+        self.last_reset_save_name = name
+        self._pending_start = vessel, initial_state
+        self.last_initial_state_check = check
         return observation, ResetInfo(
             save_name=name,
             ut_s=ut_s,
@@ -1450,7 +1500,7 @@ class KSPEnv:
             elapsed_s=time.monotonic() - started,
             mode="runtime_initial_state" if initial_state is not None else "named_save",
             requested_initial_state=requested,
-            initial_state_check=check.as_dict() if check is not None else None,
+            initial_state_check=check,
         )
 
     # ------------------------------------------------------------------

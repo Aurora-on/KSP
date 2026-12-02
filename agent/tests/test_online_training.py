@@ -39,8 +39,8 @@ def test_real_loop_resumes_from_last_complete_iteration(tmp_path, monkeypatch, e
         # Both online evaluations must still run and become the eligible best.
         evaluation = training.evaluate_vertical
         rates = iter([1., 1., 0., 0.] * 2)
-        def test_rate(*args):
-            result = evaluation(*args)
+        def test_rate(*args, **kwargs):
+            result = evaluation(*args, **kwargs)
             result["safe_landing_rate"] = next(rates)
             return result
         monkeypatch.setattr(training, "evaluate_vertical", test_rate)

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .dataset import file_hash, load_dataset
 from .fit import computation_device
+from .interface import config_from_spec, dataset_config
 from .nominal import load_manifest, policy_risk, risk_report, visited_pairs
 from .nominal_report import read_candidate, save_json, select_candidate
 from .policy import load_policy
@@ -60,7 +61,7 @@ def _cache_point(run, seed, row, manifest, out, device, *, visited=None):
             return str(destination.relative_to(out))
     if visited is None:
         model = load_training_world_model(checkpoint, device)
-        visited = policy_risk(model, load_policy(checkpoint, device), manifest)
+        visited = policy_risk(model, load_policy(checkpoint, device), manifest, config=config_from_spec(model.spec))
     official_result = json.loads(official.read_text())
     _verify_visits(visited, official_result, manifest)
     if official_result["safe_landing_rate"] != row["safe_landing_rate"]:
@@ -89,13 +90,14 @@ def _drop_records(run, seed, manifest, out, device, *, shared=None):
 def run_risk_command(args):
     import torch
 
-    manifest = load_manifest(args.validation, "validation")
+    replay, metadata = load_dataset(args.data)
+    config = dataset_config(metadata)
+    manifest = load_manifest(args.validation, "validation", config=config)
     device = computation_device(args.device)
     candidates = sorted((read_candidate(run, manifest["sha256"]) for run in args.run), key=lambda c: c["seed"])
     if not candidates or len({c["seed"] for c in candidates}) != len(candidates):
         raise ValueError("risk reporting requires distinct completed seeds")
     selected, order = select_candidate(candidates)
-    replay, metadata = load_dataset(args.data)
     if any(c["prefill_replay_sha256"] != metadata["replay_sha256"] for c in candidates):
         raise ValueError("risk prefill must match every run's permanent training source")
 
@@ -106,6 +108,8 @@ def run_risk_command(args):
     # The winner's full training checkpoint and its smaller validation snapshot
     # differ in storage format. Reuse real rollouts only for identical inference weights.
     saved = torch.load(best, map_location="cpu", weights_only=True)
+    if config_from_spec(saved["interface_spec"]) != config:
+        raise ValueError("checkpoint configuration differs from its permanent prefill")
     snapshot = torch.load(frozen, map_location="cpu", weights_only=True)
     for key in ("actor", "world_model"):
         if saved[key].keys() != snapshot[key].keys() or any(
@@ -120,7 +124,7 @@ def run_risk_command(args):
     if winner.get("identity") != identity:
         model = load_training_world_model(saved, device)
         policy = load_policy(best, device)
-        winner = risk_report(model, policy.actor, policy, manifest, replay, metadata["episode_provenance"])
+        winner = risk_report(model, policy.actor, policy, manifest, replay, metadata["episode_provenance"], config=config)
         winner["identity"] = identity
         official = json.loads((run / "validation" / (point + ".json")).read_text())
         _verify_visits(winner["policy_visited"], official, manifest)
@@ -136,7 +140,7 @@ def run_risk_command(args):
         if last.get("identity") != last_id:
             model = load_training_world_model(last_checkpoint, device)
             policy = load_policy(last_checkpoint, device)
-            last = visited_pairs(model, policy.actor, policy, manifest)
+            last = visited_pairs(model, policy.actor, policy, manifest, config=config)
             last["identity"] = last_id
             official = json.loads((run / "validation" / (last_point + ".json")).read_text())
             _verify_visits(last["policy_visited"], official, manifest)

@@ -13,8 +13,10 @@ from mun_lander import SimConfig
 _CONFIG: SimConfig | None = None
 
 
-def get_sim_config() -> SimConfig:
+def get_sim_config(config: SimConfig | None = None) -> SimConfig:
     """Return the active simulator configuration, defaulting to Apollo-like."""
+    if config is not None:
+        return config
     return _CONFIG if _CONFIG is not None else SimConfig.load_default()
 
 

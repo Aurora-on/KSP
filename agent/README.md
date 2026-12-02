@@ -27,6 +27,58 @@ python -m pip check
 python -m pytest agent/tests -q
 ```
 
+## 在 Apollo 上从训练到游戏运行
+
+[Apollo S3 策略与同种子克隆交接包](https://github.com/Aurora-on/KSP/releases/tag/apollo-s3-pure-20261202-v1)包含 `s3-2pt-seed33-r16.pt` 和 `bc-seed33.pt`，分别对应种子 33 第 16 轮的策略和该种子开始在线训练前的行为克隆。包内提供固定初态清单、使用说明和 SHA-256 校验值。
+
+以下命令从仓库根目录运行。训练在六自由度模拟器内完成，脚本控制器生成演示，世界模型用记录的转移拟合，策略先克隆演示动作，再通过想象更新。最终按验证表现选择在线策略，将 CPU 可加载的权重写入 `policy.pt`，同时写出评估结果和包含 SHA-256 的 `export.json`。每次运行使用新输出目录。`export.json` 同时列出计划和实际更新数。完整配方的 24 轮均完成时，`completed_fixed_iterations` 为真。
+
+```sh
+# 用小预算检查各阶段及导出
+python agent/scripts/train_apollo.py --smoke --device cpu --out agent/runs/apollo-smoke
+python tests/check_ksp_checkpoint.py --checkpoint agent/runs/apollo-smoke/policy.pt \
+  --out reports/apollo-fake-check
+
+# 单种子完整 S1 / S3 配方，含 24 轮在线训练
+python agent/scripts/train_apollo.py --seed 31 --device cpu --out agent/runs/apollo-training
+```
+
+单种子和三种子训练默认使用[每米 2 分的 Apollo S3 配方](configs/s3_apollo_2_per_m.json)。在想象轨迹首次预测触地时，距靶心 3 m 扣 6 分，距靶心 6 m 扣 12 分。固定验证与测试采用模拟器原始任务奖励，同时报告安全着陆率和 5 m 靶区内的安全着陆率。
+
+三个种子共用一次数据采集和 S1 拟合，并对各验证选点和对应行为克隆策略做固定测试。运行目录包含 `wm-heldout/heldout.json`、`report/selection.json`、`curve.png` 和 `frozen/`。后者保存逐种子即时/20 ms 油门延迟结果，以及选中种子的两份纯推理权重。在已激活的项目环境中，从仓库根目录执行
+
+```sh
+# 复现通过原 S3 门槛的每米 2 分主实验
+bash agent/scripts/run_apollo_study.sh agent/runs/apollo-study-new
+```
+
+按安全率、安全入靶率、原始回报和轮次选出的种子 33 第 16 轮策略，在原固定测试上与同种子克隆均为 100/100 安全入靶，平均耗料分别为 71.92 kg 和 80.68 kg。[验证记录](../docs/validation.md)
+
+历史对照可显式指定配方。三种子脚本接受第二个参数，单种子脚本接受 `--policy-config`。
+
+```sh
+# 每米 10 分的历史训练
+bash agent/scripts/run_apollo_study.sh agent/runs/apollo-study-10 agent/configs/s3_apollo.json
+
+# 2026-12-01 的 Apollo 基线
+bash agent/scripts/run_apollo_study.sh agent/runs/apollo-study-baseline agent/configs/s3_nominal.json
+```
+
+### 使用导出的策略在游戏中运行
+
+在 KSP 主机上使用同一版代码和导出的 `policy.pt`。安装固定版本的 kRPC，加载包含 Apollo 基座的存档并打开 kRPC 服务。若要重建或取回基座，请按[基座恢复说明](../docs/apollo-base-recovery.md)操作。
+
+```sh
+python -m pip install -c requirements/runtime.txt krpc protobuf
+python scripts/doctor.py --output reports/apollo-doctor.json
+python scripts/run_ksp_episode.py --apollo --controller checkpoint \
+  --checkpoint agent/runs/apollo-training/policy.pt --record-dir reports/apollo-flight \
+  --split validation
+python -c 'from mun_agent.dataset import load_ksp_dataset; r,m=load_ksp_dataset("reports/apollo-flight", expected_split="validation"); print(m["status_counts"], r.transitions, m["infrastructure_error_count"], m["checkpoint_sha256"])'
+```
+
+这条游戏命令从命名基座执行一次诊断飞行，按 10 Hz 游戏时间控制，记录触地结局、奖励、动作与实际起点。原基座的历史读回下降速度约 11 m/s，已经超出正式起点范围。需要验收命名起点时加 `--require-initial-envelope`；需要按冻结分布抽样时加 `--initial-state-seed 33`，此时首个控制帧必须通过包络检查。新基座可用 `--save-name` 指定，远程 kRPC 可用 `--address` 指定。运行数据中的 `checkpoint_sha256` 应与导出凭据的 `policy_sha256` 相同。
+
 ## 采集 M2R 回放
 
 以下命令从仓库根目录运行。三份数据分别用于拟合、开发时选方案和最终质量验收。每份都从模拟器的 `train` 划分生成完整回合，采集根种子不同。策略阶段的固定验证与测试清单另行使用。
@@ -41,7 +93,7 @@ mun-agent collect --config agent/configs/base.json --device cpu --seed 190 --epi
 
 ## S3 名义六自由度与 L40 多种子训练
 
-本机已完成种子 31、32、33 各 24 轮。交付的种子 32 第 1 轮策略在独立测试上 100/100 安全入靶。三个种子的第 24 轮策略在验证清单上均为 100 次超时。[完整验收记录](../docs/validation.md)
+在 L40 上训练当前的 Apollo 配方时，向下文的 `launch_seeds.sh` 训练和续训命令加上 `--config agent/configs/s3_apollo_2_per_m.json`，并使用 Apollo 的 S1 权重、预填充回放与初态清单。以下多种子结果来自历史 pilot 构型。早期配方曾在第 24 轮全部超时。修订配方在种子 31、32、33 的每次预定验证均为 100/100 安全，第 24 轮全部 100/100 安全入靶。按验证选出的种子 33 第 22 轮策略在独立测试上也有 100/100 安全入靶。[完整验收记录](../docs/validation.md)
 
 在装有 L40 的 Linux 主机上，从仓库根目录建立并激活 Python 3.12–3.14 虚拟环境。先用 `nvidia-smi` 查看驱动和可用设备，再从 PyTorch 的 Linux / Pip 安装说明选择与该驱动兼容且提供 `torch==2.15.0` 的 CUDA wheel 索引，将其 URL 存入 `TORCH_WHEEL_INDEX`。以下命令会核对安装版本，并在当前可见的 GPU 上实际执行一次张量运算。[PyTorch 安装选择器](https://pytorch.org/get-started/locally/) · [PyTorch 版本与安装索引](https://pytorch.org/get-started/previous-versions/)
 

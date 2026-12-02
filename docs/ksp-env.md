@@ -1,11 +1,10 @@
 # KSP environment adapter
 
-Status: importable adapter with a fixed control interval, provisional contact
-detection and a debug snapshot builder. Connection, config loading, read-only
-diagnostics, observation, reset, stepping and snapshot creation are implemented.
-Task-level save and actuator calibration remain `TBD` in
-[`task-spec.md`](task-spec.md) and [`configs/mun_landing.toml`](../configs/mun_landing.toml). The target coordinate, right-handed ENU frame and contact-patch clearance convention are recorded.
-No Mun landing has been validated.
+The Apollo profile specifies the descent save, the right-handed ENU frame,
+contact-patch clearance and normalized control inputs. The controlled episode
+runs at 10 Hz of game time. The scripted controller passed two runs on 20 runtime starts and two runs
+on five fixed regression snapshots. The remaining acceptance conditions are recorded in [validation.md](validation.md)
+and [status.md](status.md).
 
 The adapter lives in `ksp_env/`; [`scripts/`](../scripts) keeps operational
 diagnostics (`doctor.py`, `telemetry.py`, `check_environment.py`). The package
@@ -21,8 +20,12 @@ ksp_env/
 ├── episode.py        # contact samples and episode state machine
 ├── frames.py         # KSP/task frame reflections
 ├── geometry.py       # vectors and quaternions
+├── initial_states.py # frozen KSP initial-state sampler and envelope
+├── reward.py         # optional per-step reward and component costs
+├── gym_bridge.py     # vector actions and control-session lifecycle
 ├── gym_env.py        # lazy KSPGymEnv Gymnasium wrapper
-└── initial_states.py # frozen KSP initial-state sampler and envelope
+├── recorder.py       # complete replay, raw telemetry and failure log
+└── ood.py            # scoped single-axis perturbations
 ```
 
 The package has no mandatory NumPy, Gymnasium or PyTorch import; `KSPGymEnv`
@@ -73,7 +76,7 @@ The nominal task profile now points at the Apollo-like base
 `Mun landing-apollo-candidate-140p5-100m-legs` with
 `[action].rcs_semantics = "normalized_input"`. Its reset policy uses runtime
 `Debug` states for the training distribution and a fixed snapshot bank for
-repeatable evaluation; the fixed bank has not yet been generated. A task-profile
+repeatable evaluation. Five saved states from the seed-33 runtime sequence form a regression bank. Formal evaluation requires a separate held-out bank. A task-profile
 reset plus one zero-action `0.1 s` step was exercised live with five physics
 ticks. This is still a mechanical check, not a task landing. The Mun test target is the accepted candidate equatorial landing point for KSP integration; the target coordinate is in the normative config.
 
@@ -83,8 +86,7 @@ reflects it to the simulator's right-handed ENU target frame
 task body frame: `KSP +X -> task +X`, `+Y -> task +Z`, `+Z -> task +Y`.
 The position z is contact-patch clearance; the adapter subtracts the lowest
 deployed-leg point from `Flight.surface_altitude` and still records that offset
-as calibration telemetry. The final craft-specific body mapping still needs
-confirmation after actuator calibration.
+as calibration telemetry. Reversible pulses on the Apollo craft verified the action-axis signs. The measured gains are specific to that craft.
 
 ```python
 env = KSPEnv.from_config("configs/ksp_mun_test.toml")
@@ -274,8 +276,9 @@ initial-state envelope; it does not require `observed == requested`. Record the
 residuals and reset time. A state that remains outside the envelope after the
 allowed best-effort attempts is a reset failure, not a task outcome. Use the
 persisted fixed bank when a comparison needs stable starts, and record the
-observed start actually used. Final craft-identity checking remains pending a
-frozen craft name.
+observed start actually used. The Apollo vessel name, source craft and save
+hashes, and loaded part-name fingerprint are recorded in the
+[asset manifest](../configs/ksp_assets.toml) for checking restored craft.
 
 `KSPEnv.reset(initial_state=...)` returns the check in
 `ResetInfo.initial_state_check` (per-field checks, observed tilt, angular speed
@@ -283,6 +286,12 @@ and requested-versus-observed residuals) and records the request in
 `ResetInfo.requested_initial_state`. It raises `ResetError` if the observed
 state is outside the envelope. The core reset performs one `Debug` application
 and one check; callers that retry must cap their own retry budget.
+At the first held decision the bridge checks the observed state again and
+records its residuals in `info["initial_state_check"]`. For named saves with a
+declared envelope the bridge records the result even for diagnostic starts.
+Set `require_initial_envelope=True` on either wrapper to reject out-of-range
+named starts before the first command. `ut_s` is the initial readback time;
+`reset_ut_s` is the held time aligned with the first recorded observation.
 Adapter-test profiles with fixed ranges do not define an envelope, so the check
 is skipped there.
 
@@ -352,11 +361,11 @@ finally:
     env.close()
 ```
 
-`KSPGymEnv` keeps the raw observation and action vector; it does not add
-normalization or an inner-loop autopilot. The default reward is `0.0` with
-`info["reward_defined"]=false` because the KSP task reward is not frozen. Pass
-`reward_fn=callable(StepResult) -> float` only when the experiment's reward is
-explicitly defined.
+`KSPGymEnv` uses the same held decision frames, raw observations, action mapping
+and terminal outcomes as `KSPVectorEnv`. Enabling the adapter's task reward
+returns the measured per-step reward and its components. With the reward
+disabled, Gym returns `0.0` with `info["reward_defined"]=False`. A supplied
+`reward_fn(StepResult)` overrides the reward for that Gym instance.
 
 `Observation.as_vector()` is the shared 14-wide boundary: position, velocity,
 body-to-target quaternion in `wxyz` order, body angular velocity in rad/s and
@@ -412,7 +421,7 @@ Each successful hold supplies timing data in `StepResult.info`.
 | --- | --- |
 | `ut_start_s`, `ut_end_s`, `ut_delta_s` | Start and end game time in seconds and their measured difference. |
 | `physics_ticks`, `control_interval_s` | Count of completed `next_tick()` calls and the requested task interval in seconds. Single-tick probes have `control_interval_s=None`. |
-| `tick_samples` | In a task step, a sample at the start and after each tick. Each carries `ut_s`, vessel `situation`, `part_count`, the counts `leg_count`, `grounded_legs`, `broken_legs`, `position_m`, `surface_altitude_m`, `velocity_m_s`, `attitude_quaternion`, `angular_velocity_rad_s`, `speed_m_s` and `angular_speed_rad_s`. Position and velocity use the right-handed ENU target frame. Attitude and angular velocity are expressed in the task body frame after the surface/body reflections. |
+| `tick_samples` | A sample at the start and after each observed tick, including in single-tick probes. Each carries `ut_s`, vessel `situation`, `part_count`, the counts `leg_count`, `grounded_legs`, `broken_legs`, `position_m`, `surface_altitude_m`, `velocity_m_s`, `attitude_quaternion`, `angular_velocity_rad_s`, `speed_m_s` and `angular_speed_rad_s`. Position and velocity use the right-handed ENU target frame. Attitude and angular velocity are expressed in the task body frame after the surface/body reflections. |
 
 The episode detector uses `surface_altitude_m - contact_clearance_offset_m`
 from the raw samples; `position_m[2]` in the 14-wide observation remains
@@ -420,10 +429,9 @@ clamped at zero and must not be used as the contact-crossing signal.
 
 Leg contact, leg damage and changes in part count provide raw evidence for
 calibrating touchdown and integrity checks. Altitude, velocity and attitude
-samples preserve the motion at each physics tick so a later contact evaluator
+samples preserve the motion at each physics tick so the evaluator
 can recover the pre-impact speed and orientation even when touchdown occurs
-inside a control interval. The action hold continues while
-the vessel remains available. On a timing or vessel failure during the hold,
+inside a control interval. The action hold ends at the first physical terminal tick or the scheduled control boundary. On a timing or vessel failure during the hold,
 `InfrastructureError.tick_samples` retains the samples already verified at a
 single UT. UT must stay fixed while a tick is held and advance on each
 `next_tick()`. A long UT increment during that call can reflect a long physics
@@ -438,7 +446,7 @@ previous action's end UT.
 
 ```python
 with env.control_session():
-    observation = env.observe()
+    observation, decision_ut, contact = env.observe_episode_start()
     for _ in range(number_of_decisions):
         action = policy(observation)  # returns an Action in the adapter's order
         result = env.step(action)
@@ -453,27 +461,23 @@ action applied and releases the tick at the end of the interval. Game time can
 then advance before the next call. Record that gap separately when inspecting
 standalone traces.
 
-The adapter also keeps provisional episode state. Contact is true when the
-unclamped contact-patch clearance crosses zero or `Vessel.situation`
-(`landed` or `splashed`) or grounded legs indicate contact, whichever occurs
-first. At low speed, grounded-leg/landed flags can lead the clearance crossing;
-the first touchdown still uses the last airborne pre-impact sample. KSP's
-post-contact collision/suspension transients do not reclassify it; later
-recontacts are recorded, and the stable window still requires continuous
-contact. The first touchdown records pre-impact speed, tilt and angular speed,
-and the stable window accumulates while contact continues. `crash`,
-`safe_landing` and `fuel_exhausted` set `terminated`; `timeout` sets
-`truncated`; `reward` remains `None`. Calling `step()` after a terminal or truncated episode raises
-`EpisodeDoneError` until `reset()` is called. This is provisional mechanical
-evaluation, not task-level landing validation.
+Contact begins at the first tick with a nonpositive unclamped contact-patch clearance,
+a grounded leg, or a landed/splashed vessel situation. In the low-speed Apollo
+probe the leg flag led the clearance crossing by 0.96 s. The detector uses the
+last airborne sample for first-touch speed, tilt and angular speed. Later
+recontacts are recorded and the stability window requires continuous contact.
 
-The episode also records part count, leg count and broken legs. A decrease in
-part or leg count, a broken leg, or a destroyed vessel sets `damage_detected`
-and `damage_reason` (`part_loss`, `leg_loss`, `broken_leg` or
-`vessel_destroyed`) and classifies the episode as `crash`. Damage found on the
-tick after an already-classified crash is still recorded. Task semantics are
-defined in [task-spec.md](task-spec.md).
+The episode records part count, leg count and the number of broken legs.
+Part loss, leg loss, a broken leg or vessel destruction takes precedence over
+success, sets `damage_detected` and records `damage_reason` as `part_loss`,
+`leg_loss`, `broken_leg` or `vessel_destroyed`. Damage observed on the next
+tick of an already identified crash is also recorded. See the
+[task contract](task-spec.md) and [live calibration results](validation.md).
 
+A boundary exit is checked before airborne fuel exhaustion and timeout.
+`crash`, `safe_landing` and `fuel_exhausted` terminate the episode.
+`timeout` and `out_of_bounds` truncate it. Reward can be enabled per
+environment. Further steps raise `EpisodeDoneError` until the next reset.
 
 ### Reset
 
@@ -601,3 +605,26 @@ KSP_LIVE_RESET_STEP=1 KSP_TEST_CONFIG=configs/ksp_mun_test.toml \
 The reset/step commands load the save named in the selected profile and write
 control inputs; they are not read-only and are not task validation. Both live
 tests are skipped by default and are never run in CI.
+
+## Vector episodes and replay
+
+Wrap a connected `KSPEnv` in `ksp_env.gym_bridge.KSPVectorEnv`. Its reset loads the named save, optionally applies an initial state and enters a held control session. The bridge returns the observed 14D state and the UT of the held decision boundary. It releases the session on termination, error, another reset or close. The bridge clips throttle to [0,1] and the three task-body commands to [−1,1], applying optional `[action].rcs_axis_signs` in X/Y/Z order. Step info includes applied controls, physical contact, tick samples, damage and the per-step and cumulative main/RCS fuel consumption in kg.
+
+`KSPEnv(..., enable_reward=True)` enables the versioned `mun_lander_v1` reward, as does a `[reward]` block unless explicitly disabled. `reward_terms` carries time, distance, speed, tilt, propellant and terminal contributions. The default without a reward block returns `None`. `[bounds].max_horizontal_distance` and `max_altitude` are in metres. Optional `[observation].rcs_fuel_resources` selects RCS resources, with MonoPropellant as the default.
+
+`KSPRecorder` buffers a reset and its steps. Call `finish_episode` for a physical result, or `record_infrastructure_error` to discard a partial attempt and retain its failure type, last verified UT and tick count. `finalize()` publishes a new directory containing `replay.npz`, `collection.json`, `infrastructure_failures.jsonl` and, by default, `raw_episodes.jsonl`. NumPy is needed only for NPZ I/O. Provide the actual split and craft. The rollout command enables reward when recording, identifies the craft from the loaded vessel and accepts zero, scripted and checkpoint controllers. A zero-duration outcome detected before a command is sent records neutral controls and `action_applied=False`. If connection or reset fails before identifying the vessel, the failure-only collection uses `craft="unverified"`. The operator step limit aborts an incomplete flight. The bundled transport-test profiles advance one physics tick per step. The Apollo entry point below uses the powered-descent contract and the measured normalized controls. Its 10 Hz decisions group physics ticks until the next decision or the first terminal event.
+
+```sh
+python scripts/run_ksp_episode.py --apollo --controller checkpoint \
+  --checkpoint agent/runs/apollo-training/policy.pt --record-dir reports/apollo-one --split validation
+```
+
+Use `ksp_env.ood.KSPPerturbation(env, OODSpec(axis, scale, save_name=...))` as a context manager for one axis at a time. Gravity and active engine thrust limits are scaled from their original values and restored on exit. Mass and inertia require a named prebuilt variant and restore the loaded baseline save. When using a raw connection for a save variant, pass `base_save_name` explicitly. The configured variant must correspond to the specified physical scale.
+
+For a short Apollo measurement, load the asset named in `configs/ksp_assets.toml`. The report records task-axis inertia, deployed-leg geometry and projected clearance offset, available torque when exposed by kRPC, RCS propellant mass and non-main resource mass.
+
+```sh
+python scripts/measure_candidate.py --config configs/ksp_mun_test.toml \
+  --save-name "Mun landing-apollo-candidate-140p5-100m-legs" \
+  --output reports/apollo-measurement.json
+```

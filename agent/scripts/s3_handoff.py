@@ -13,7 +13,7 @@ import torch
 from mun_agent.dataset import file_hash
 from mun_agent.nominal import load_manifest
 from mun_agent.policy import load_policy, policy_checkpoint
-from mun_lander import LanderEnv
+from mun_lander import LanderEnv, SimConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_SHA = "a4451b97f733712c4d7832572d787ff24b816d214bb9f55fc03cdfc0837eae65"
@@ -24,7 +24,7 @@ FILES = ("policy.pt", "s3-validation.json", "s3-test.json")
 
 def reference_actions(policy, start):
     """Record eight successive real observation/action pairs from the source policy."""
-    env = LanderEnv()
+    env = LanderEnv(SimConfig())
     try:
         obs, _ = env.reset(seed=start["seed"], options={"initial_state": start["initial_state"]})
         policy.reset()
@@ -49,7 +49,7 @@ def verify(directory):
             raise ValueError(f"{name}: file checksum mismatch")
     probe = info["validation_probe"]
     for split in SPLITS:
-        manifest = load_manifest(directory / f"s3-{split}.json", split)
+        manifest = load_manifest(directory / f"s3-{split}.json", split, config=SimConfig())
         stats = info["evaluations"][split]
         if (manifest["sha256"] != stats["starts_sha256"] or len(manifest["starts"]) != 100
                 or stats["n_episodes"] != 100):
@@ -81,7 +81,7 @@ def export(source, report_path, starts_dir, destination):
         for split in SPLITS:
             name = f"s3-{split}.json"
             (stage / name).write_bytes((starts_dir / name).read_bytes())
-            manifest = load_manifest(stage / name, split)
+            manifest = load_manifest(stage / name, split, config=SimConfig())
             row = report["evaluations"][split]["online"]
             if (row["checkpoint_sha256"] != SOURCE_SHA or row["starts_sha256"] != manifest["sha256"]
                     or row["split"] != split or row["n_episodes"] != len(manifest["starts"]) or row["n_episodes"] != 100):

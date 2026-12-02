@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from mun_lander import SimConfig
+from mun_agent.interface import deterministic_spec
 from mun_agent import nominal_report
 from mun_agent.nominal import prepare_manifest
 
@@ -32,11 +34,12 @@ def test_report_selects_by_validation_and_reuses_finished_test_episodes(tmp_path
         best = max(rows[1:], key=lambda r: nominal_report.validation_rank(r, nominal_report.LEGACY_SELECTION_ORDER))["iteration"]
         (run / "summary.json").write_text(json.dumps(dict(elapsed_s=5, iteration=2, best_iteration=best)))
         for name, iteration in (("best", best), ("bc-only", 0)):
-            torch.save({"provenance": config, "progress": {"iteration": iteration}, "actor_spec": {"vertical_only": False}},
+            torch.save({"interface_spec": deterministic_spec(SimConfig()), "provenance": config, "progress": {"iteration": iteration}, "actor_spec": {"vertical_only": False}},
                        folder / f"{name}.pt")
 
     calls = []
-    def evaluate(policy, starts):
+    def evaluate(policy, starts, *, config):
+        assert config == SimConfig()
         calls.append((policy, starts["split"]))
         return dict(starts_sha256=starts["sha256"], status_counts={"safe_landing": 2}, safe_landing_rate=1.,
                     safe_in_target_rate=1., mean_return=float(policy == "best") + 1.,

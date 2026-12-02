@@ -5,7 +5,11 @@ import math
 from pathlib import Path
 
 
-DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "apollo.json"
+# Wheels install the repository's calibration files inside the package. A
+# source checkout or editable install keeps its canonical public configs path.
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "configs" / "apollo.json"
+if not DEFAULT_CONFIG_PATH.is_file():
+    DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "apollo.json"
 
 
 def _positive(name, value, allow_zero=False):

@@ -144,7 +144,7 @@ def corrected_apply(
         # Correct the Debug request from the observed state.  The vertical
         # velocity is deliberately not corrected here; the test only evaluates
         # position/clearance correction.
-        altitude_offset += desired["clearance_m"] - result["observed"]["surface_altitude_m"]
+        altitude_offset += desired["clearance_m"] - result["observed"]["position_m"][2]
     return {
         "attempts": applied,
         "elapsed_s": sum(attempt["elapsed_s"] for attempt in applied),

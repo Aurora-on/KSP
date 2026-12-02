@@ -1,12 +1,15 @@
 """Fixed nominal 6DOF simulator starts, full-action collection and evaluation."""
+import hashlib
 import json
+from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
-from .sim_config import get_sim_config
+from mun_lander import SimConfig
 from mun_lander.evaluation import SPLIT_IDS, evaluate, generate_initial_states, validate_manifest
 
+from .sim_config import get_sim_config
 from .policy_rollouts import collect_from_manifest, compare_returns, policy_trajectories, write_manifest_once
 
 
@@ -24,41 +27,63 @@ def validation_rank(row, order=SELECTION_ORDER):
     return rank
 
 
-def _check_manifest(manifest, split):
+def _check_manifest(manifest, split, *, config: SimConfig | None = None):
+    config = get_sim_config(config)
     validate_manifest(manifest)
     if split not in ("validation", "test") or manifest["split"] != split or "diagnostic" in manifest:
         raise ValueError("expected a nominal validation or test manifest with the requested split")
-    config = get_sim_config()
     # The simulator serializes dataclass tuples as lists.
     if (manifest["initial_config"] != json.loads(json.dumps(asdict(config.initial)))
             or manifest["fuel_capacity"] != config.vehicle.fuel_capacity):
-        raise ValueError("manifest initial distribution differs from active simulator config")
+        raise ValueError("manifest initial distribution differs from nominal SimConfig")
     for index, start in enumerate(manifest["starts"]):
         seed = manifest["seed"] * 10_000_000 + SPLIT_IDS[split] * 1_000_000 + index
         if start["seed"] != seed or start["id"] != f"{split}-{manifest['seed']}-{index:06d}":
             raise ValueError("unexpected reset seed or start ID in nominal manifest")
 
 
-def load_manifest(path, split):
+def load_manifest(path, split, *, config: SimConfig | None = None):
     manifest = json.loads(Path(path).read_text())
-    _check_manifest(manifest, split)
+    _check_manifest(manifest, split, config=config)
     return manifest
 
 
-def prepare_manifest(path, split, *, seed=2026, episodes=100):
+def manifest_prefix(manifest, count):
+    """Verify the original start list and sign an independent prefix with its parent digest."""
+    validate_manifest(manifest)
+    if type(count) is not int or not 1 <= count <= len(manifest["starts"]):
+        raise ValueError("prefix size must be an integer within the manifest")
+    prefix = deepcopy({key: value for key, value in manifest.items() if key not in ("starts", "sha256")})
+    prefix["starts"] = deepcopy(manifest["starts"][:count])
+    prefix["source_manifest_sha256"] = manifest["sha256"]
+    prefix["sha256"] = hashlib.sha256(json.dumps(prefix, sort_keys=True).encode()).hexdigest()
+    return prefix
+
+
+def cheap_validation_manifest(manifest, *, config: SimConfig | None = None):
+    """Use validation-2026-000000 through 000019 from the full audited validation bank."""
+    _check_manifest(manifest, "validation", config=config)
+    if manifest["seed"] != 2026 or len(manifest["starts"]) != 100:
+        raise ValueError("cheap validation requires the full 100-entry seed-2026 validation manifest")
+    return manifest_prefix(manifest, 20)
+
+
+def prepare_manifest(path, split, *, seed=2026, episodes=100, config: SimConfig | None = None):
     """Publish once. The saved manifest's checksum travels with it across platforms."""
     if split not in ("test", "validation"):
         raise ValueError("an evaluation manifest needs the validation or test split")
-    write_manifest_once(path, lambda: generate_initial_states(get_sim_config(), episodes, seed, split))
-    manifest = load_manifest(path, split)
+    config = get_sim_config(config)
+    write_manifest_once(path, lambda: generate_initial_states(config, episodes, seed, split))
+    manifest = load_manifest(path, split, config=config)
     if manifest["seed"] != seed or len(manifest["starts"]) != episodes:
         raise ValueError("existing nominal manifest has a different seed or size")
     return manifest
 
 
-def collect_policy(policy, *, seed, episodes, noise_std=.1):
-    manifest = generate_initial_states(get_sim_config(), episodes, seed, "train")
-    return collect_from_manifest(policy, manifest, noise_std=noise_std)
+def collect_policy(policy, *, seed, episodes, noise_std=.1, config: SimConfig | None = None):
+    config = get_sim_config(config)
+    manifest = generate_initial_states(config, episodes, seed, "train")
+    return collect_from_manifest(policy, manifest, noise_std=noise_std, config=config)
 
 
 def _touchdown_summary(episodes):
@@ -75,12 +100,14 @@ def _touchdown_summary(episodes):
     return result
 
 
-def evaluate_nominal(policy, manifest):
-    _check_manifest(manifest, manifest["split"])
-    result = evaluate(get_sim_config(), manifest, policy)
+def evaluate_nominal(policy, manifest, *, config: SimConfig | None = None):
+    config = get_sim_config(config)
+    _check_manifest(manifest, manifest["split"], config=config)
+    result = evaluate(config, manifest, policy)
     episodes = result["episodes"]
     result.update(_touchdown_summary(episodes))
-    result.update(mean_return=float(np.mean([ep["return"] for ep in episodes])),
+    result.update(max_touchdown_speed_m_s=config.landing.max_touchdown_speed,
+                  mean_return=float(np.mean([ep["return"] for ep in episodes])),
                   mean_flight_time_s=float(np.mean([ep["time"] for ep in episodes])),
                   mean_total_fuel_used_kg=float(np.mean([ep["total_fuel_used"] for ep in episodes])))
     return result
@@ -141,7 +168,7 @@ def _visited_replay(trajectories, manifest):
     episodes, rows = [], []
     for start, (outcome, data) in zip(manifest["starts"], trajectories, strict=True):
         episodes.append(Episode(data["observations"], data["actions"], data["rewards"],
-                                data["terminated"], data["truncated"], dt=data["dt"]))
+                                data["terminated"], data["truncated"], dt=data["dt"], contact=data.get("contact")))
         rows.append(dict(start_id=start["id"], reset_seed=start["seed"], **outcome))
     return Replay(episodes), rows
 
@@ -164,17 +191,17 @@ def _visited_summary(model, trajectories, manifest):
                                  for row in rows]}
 
 
-def policy_risk(model, policy, manifest):
+def policy_risk(model, policy, manifest, *, config: SimConfig | None = None):
     """Counterpart for a single checkpoint before or after a validation decline."""
-    _check_manifest(manifest, "validation")
-    summary = _visited_summary(model, policy_trajectories(policy, manifest), manifest)
+    _check_manifest(manifest, "validation", config=config)
+    summary = _visited_summary(model, policy_trajectories(policy, manifest, config=config), manifest)
     return dict(summary, manifest_sha256=manifest["sha256"])
 
 
-def visited_pairs(model, actor, policy, manifest, *, horizon=32):
+def visited_pairs(model, actor, policy, manifest, *, horizon=32, config: SimConfig | None = None):
     """Use the same real episodes for physical errors and independently controlled return pairs."""
-    _check_manifest(manifest, "validation")
-    trajectories = list(policy_trajectories(policy, manifest))
+    _check_manifest(manifest, "validation", config=config)
+    trajectories = list(policy_trajectories(policy, manifest, config=config))
     return {
         "manifest_sha256": manifest["sha256"],
         "definition": "Independent closed-loop policy returns on the same real origins. Physical errors roll forward the actual logged actions from every eligible origin, grouped by source and true endpoint altitude below 10 m. Touchdown distributions use the first contact of each episode that contacts the surface.",
@@ -183,9 +210,9 @@ def visited_pairs(model, actor, policy, manifest, *, horizon=32):
     }
 
 
-def risk_report(model, actor, policy, manifest, prefill, prefill_rows, *, horizon=32):
+def risk_report(model, actor, policy, manifest, prefill, prefill_rows, *, horizon=32, config: SimConfig | None = None):
     """Measure the validation-selected policy and separately score its model on permanent prefill."""
-    result = visited_pairs(model, actor, policy, manifest, horizon=horizon)
+    result = visited_pairs(model, actor, policy, manifest, horizon=horizon, config=config)
     result["permanent_prefill"] = {"episodes": len(prefill.episodes), "transitions": sum(map(len, prefill.episodes)),
                                   "open_loop": _physical_errors(model, prefill, prefill_rows)}
     return result

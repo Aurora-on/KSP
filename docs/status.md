@@ -11,7 +11,12 @@ task contract, decision log or validation record. Follow the
 - Normative task: [Mun landing](task-spec.md)
 - Machine-readable values and readiness flags:
   [`configs/mun_landing.toml`](../configs/mun_landing.toml)
-- Recorded target and readiness flags: [`configs/mun_landing.toml`](../configs/mun_landing.toml)
+
+## Apollo simulator and agent
+
+- Apollo S3 at 2 points/m passed the original three-seed qualification. The selected seed-33 round-16 policy and its behavior clone each landed safely within 5 m on all 100 fixed simulator test starts. The policy used 71.92 kg of propellant on average and the clone used 80.68 kg. On a separate 300-start test, the same policy landed safely in target 300 times, averaging 72.30 kg. Both inference exports passed the Fake kRPC transport check. The learned policy awaits a live KSP flight. [Apollo results](validation.md)
+- The Apollo S1 world model failed the all-altitude motion criterion. Existing Apollo development replays can be used to locate the 15- and 32-step prediction errors before collecting more game data. [World-model diagnostics](validation.md#2026-12-01--frozen-apollo-world-model-evaluation)
+- Four pretraining/imagination combinations have been rehearsed on frozen Mock data. The training and evaluation interfaces track physical interactions, failures and imagined updates separately. The formal KSP comparisons still need a frozen real collection and evaluation bank. [Experiment framework](../agent/docs/OFFLINE_COMPARISON.md)
 
 ## KSP integration
 
@@ -30,12 +35,11 @@ task contract, decision log or validation record. Follow the
 - Observations now use right-handed ENU, contact-patch clearance and the
   configured KSP body reflection; runtime reset remains best-effort.
 - The nominal KSP task profile is frozen to the Apollo-like base and
-  `normalized_input` RCS semantics. A seed-33, five-state runtime reset pilot
-  accepted 5/5 observed states after 2–3 best-effort attempts; the full fixed
-  bank and readiness flags remain open.
-- A thin `KSPGymEnv` exposes the adapter through Gymnasium's five-tuple API;
-  KSP reward remains undefined (`reward_defined=false` unless a callback is
-  supplied).
+  `normalized_input` RCS semantics. Runtime and persisted starts use the
+  observed state recorded after reset.
+- The Gymnasium wrapper and vector runner share the held control boundary.
+  Recorded episodes compute the versioned reward, log both propellants, and
+  separate infrastructure failures from physical outcomes.
 - A task-profile zero-action episode and an external ScriptedController
   episode each held `0.1 s` UT and five physics ticks per step. The zero-action
   run crashed at high speed. Scripted runs from the Apollo base and a fixed
@@ -56,42 +60,35 @@ task contract, decision log or validation record. Follow the
 - Contact calibration now measures a deployed-leg offset of `1.236–1.317 m`.
   In a low-speed scripted landing, grounded legs/`landed` led the unclamped
   clearance crossing by `0.96 s`; in a `19.76 m/s` crash they lagged by
-  `0.04/0.06 s`. Raw safe and crash replay archives plus tick traces are
-  local calibration data.
+  `0.04/0.06 s`. The safe and crash calibration archives contain 149 and 56 transitions respectively, with tick traces and undefined rewards. Their hashes are in [the calibration record](validation.md#2026-12-02--contact-calibration-replay-capture-and-wall-clock-cost).
 - Current wall-clock cost: `env.step` mean `0.141 s` per `0.1 s` task step;
   base/fixed save loads mean `12.47/12.34 s`; corrected in-memory reset
   `26.05 s`. These are adapter measurements, not training results.
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent
   one-tick main-engine command delay; free-fall contact status agrees. The
-  detector now uses the first of clearance crossing, grounded legs or a
-  landed/splashed situation and retains the last airborne sample, which removed
-  the observed `3 m/s` post-impact touchdown events. Scripted safe landing is
-  now verified from the base and a fixed low snapshot; damage integrity is
-  recorded and reward integration remains open. Agent training is not yet
-  wired to KSP.
+  detector now uses the earliest clearance, grounded-leg or landed/splashed
+  signal and retains the last airborne sample. The local runner accepts an
+  exported policy and records reward and replay. Its offline checks are
+  recorded in [validation.md](validation.md).
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 
 ## Open blockers
 
-- Final Apollo-like KSP contact calibration: measured deployed-leg offset
-  `1.236–1.317 m` and low-speed grounded-leg lead `0.96 s`; leg/terrain
-  thresholds and repeatable fixed-bank verification remain. Craft, save and
-  loaded-part hashes are recorded. The simulator parameters are recorded in
-  `simulator/configs/apollo.json`.
+- Running a policy on this machine requires the team's Apollo save or a measured rebuilt candidate. The registered identities cover the craft file, base save and loaded part names. [Base recovery](apollo-base-recovery.md)
+- Remaining KSP calibration covers leg/terrain thresholds, damage settings against task outcomes and repeatability on the formal evaluation bank.
 - Action-axis convention is measured; per-craft actuator gains and throttle
   delay remain calibration data.
 - Full reset acceptance under the declared initial-state envelope, plus a fixed
-  held-out bank; the five-state pilot is not the final bank. Low-altitude
+  held-out bank that is disjoint from the seed-33 regression cases. Low-altitude
   `Debug.set_position` on Apollo (5–20 m) currently yields a zero-mass vessel;
   kRPC 0.7.0 implements it via game orbit teleport and upstream has no
   low-altitude regression test.
 - KSP 10 Hz terminal plumbing and scripted safe landing are verified from the
   base, a fixed low snapshot, a 20-state runtime sample and a five-state fixed
-  regression bank. The full runtime/fixed acceptance bank and policy transfer
-  remain open. The base craft file, loaded part fingerprint and save hashes are
-  recorded locally.
+  regression bank. Formal bank acceptance and the first learned-policy flight
+  remain open.
 
 Work items and dependencies: [todo.md](todo.md)  
 Development order: [roadmap.md](roadmap.md)

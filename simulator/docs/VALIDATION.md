@@ -1,12 +1,25 @@
 # 模拟器验收与仓库集成
 
-> **2026-12-01 配置更新：** 新的默认运行入口读取
-> [`configs/apollo.json`](../configs/apollo.json)，即 Apollo-like 的实测质量、
-> 惯量、推力、Isp、燃料和 RCS 力矩。下面的验收摘要和数值仍由旧的
-> `SimConfig()` pilot 配置生成，保留为源域历史证据；Apollo 配置需要重新
-> 跑验收后才能替换这些数值。
+## Apollo 脚本控制器
+
+2026-12-01 在 [Apollo 配置](../configs/apollo.json) 上运行默认脚本控制器。100 个固定测试起点全部安全着陆，全部在 5 m 靶区内。首次触地速度平均 0.657 m/s，第 95 百分位 0.707 m/s，最大 0.837 m/s。平均落点误差 1.285 m，主发动机与 RCS 分别平均消耗 75.309 kg 和 1.514 kg。100 次共运行 34,121 个控制步。安全率的 Wilson 95% 区间为 96.30%–100%。
+
+同一分布前 10 个起点的零动作对照全部坠毁，随机动作对照 8 次坠毁、2 次越界。独立的 10 个泛化起点按既有工程验收范围逐轴改变质量、惯量、推力、重力（0.8、1.0、1.2 倍，共 9 种不同工况），90 次均安全入靶。所有对照使用名义控制器参数。该扰动范围只用于脚本基线。
+
+在仓库根目录用以下命令复现 100 个起点和逐回合结果。固定清单校验值为 `49b5b8a90e38eb6895d02a2581f0b8132c6b1b851879a82b511acc5ad0645ba4`。输出中保留首次触地运动状态、着陆结局和推进剂分项。
+
+```sh
+mun-lander starts --config simulator/configs/apollo.json --split test --seed 2026 --count 100 \
+  --output reports/apollo-scripted-baseline/nominal-starts.json
+mun-lander evaluate --config simulator/configs/apollo.json --controller scripted \
+  --starts reports/apollo-scripted-baseline/nominal-starts.json --output reports/apollo-scripted-baseline/scripted.json
+```
+
+## 历史 pilot 构型
 
 2026 年 11 月 19 日，按 `requirements-tested.txt` 固定的依赖版本重跑全部验收，并改用可重建的 schema 2 摘要（`examples/build_validation_summary.py`）。仓库任务契约已有的 **5 s 稳定窗口**保持不变。该结果使用脚本工程控制器和模拟器试验参数；KSP 实船标定、跨模拟器对齐、世界模型和策略训练仍未完成。原独立交付的 2 s 验收记录不作为此版本证据。
+
+12 月 1 日在整合后的源码上重跑了同一套 pilot 验收；本次输出见 [validation-summary.json](validation-summary.json)，11 月的数字保留在下表。源码哈希可在任一平台校验。浮点初态清单的按位哈希只在记录的 NumPy 版本、操作系统和 CPU 架构上一致时检查；固定飞行轨迹另有跨平台数值回归。
 
 ## 实测结果
 

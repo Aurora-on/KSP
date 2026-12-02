@@ -86,11 +86,17 @@ def _require_matching_config(config: SimConfig, manifest: dict) -> None:
         raise ValueError("manifest fuel_capacity does not match the evaluation config")
 
 
+def in_target(info: dict, target_radius: float) -> bool:
+    """Judge all outcomes at first touchdown, or at termination if there was no contact."""
+    error = info.get("landing_error")
+    return bool((info["horizontal_error"] if error is None else error) <= target_radius)
+
+
 def rollout(config: SimConfig, initial_state: dict | None = None, seed: int = 7,
             controller: str | Callable = "scripted", controller_config: SimConfig | None = None,
-            record: bool = False) -> tuple[dict, dict | None]:
+            record: bool = False, *, one_tick_throttle_delay: bool = False) -> tuple[dict, dict | None]:
     """Run one episode. A supplied policy sees only the observation array."""
-    env = LanderEnv(config)
+    env = LanderEnv(config, one_tick_throttle_delay=one_tick_throttle_delay)
     options = {"initial_state": initial_state} if initial_state is not None else None
     obs, info = env.reset(seed=seed, options=options)
     if isinstance(controller, str):
@@ -134,6 +140,7 @@ def rollout(config: SimConfig, initial_state: dict | None = None, seed: int = 7,
     elapsed = time.perf_counter() - start
     result = {key: info[key] for key in ["status", "is_success", "safe_in_target", "time",
               "horizontal_error", "main_fuel_used", "rcs_fuel_used", "total_fuel_used"]}
+    result["in_target"] = in_target(info, config.landing.target_radius)
     result["landing_error"] = info.get("landing_error")
     result.update({"touchdown": info.get("touchdown"), "last_touchdown": info.get("last_touchdown"),
                    "touchdown_count": info.get("touchdown_count", 0), "stable_time": info["stable_time"]})
@@ -154,14 +161,14 @@ def rollout(config: SimConfig, initial_state: dict | None = None, seed: int = 7,
 
 
 def evaluate(config: SimConfig, manifest: dict, controller: str | Callable = "scripted",
-             controller_config: SimConfig | None = None) -> dict:
+             controller_config: SimConfig | None = None, *, one_tick_throttle_delay: bool = False) -> dict:
     validate_manifest(manifest)
     _require_matching_config(config, manifest)
     episodes = []
     start = time.perf_counter()
     for entry in manifest["starts"]:
         result, _ = rollout(config, entry["initial_state"], int(entry["seed"]),
-                            controller, controller_config)
+                            controller, controller_config, one_tick_throttle_delay=one_tick_throttle_delay)
         result["start_id"] = entry["id"]
         episodes.append(result)
     safe = [e for e in episodes if e["is_success"]]
@@ -170,12 +177,15 @@ def evaluate(config: SimConfig, manifest: dict, controller: str | Callable = "sc
                "config": config.to_dict(), "controller_config": (controller_config or config).to_dict(),
                "split": manifest.get("split"), "starts_sha256": manifest.get("sha256"),
                "n_episodes": count, "safe_landing_rate": len(safe) / count,
+               "precision_rate": sum(e["in_target"] for e in episodes) / count,
                "crash_rate": sum(e["status"] == "crash" for e in episodes) / count,
                "safe_in_target_rate": sum(e["safe_in_target"] for e in episodes) / count,
                "status_counts": dict(Counter(e["status"] for e in episodes)),
                "transitions": sum(e["transitions"] for e in episodes),
                "wall_time_seconds": time.perf_counter() - start,
                "episodes": episodes}
+    if one_tick_throttle_delay:
+        summary["main_engine_delay_s"] = config.physics_dt
     for field in ("landing_error", "main_fuel_used", "rcs_fuel_used", "total_fuel_used"):
         summary[f"mean_{field}_safe"] = (float(np.mean([e[field] for e in safe]))
                                          if safe and all(e[field] is not None for e in safe) else None)
@@ -188,7 +198,7 @@ def evaluate(config: SimConfig, manifest: dict, controller: str | Callable = "sc
 
 
 def parameter_sweep(config: SimConfig, manifest: dict,
-                    scales=(0.8, 1.0, 1.2), controller: str = "scripted") -> dict:
+                    scales=(0.8, 1.0, 1.2), controller: str | Callable = "scripted") -> dict:
     """Change one physical parameter at a time; keep starts/controller fixed."""
     validate_manifest(manifest)
     scales = tuple(float(s) for s in scales)
@@ -203,11 +213,12 @@ def parameter_sweep(config: SimConfig, manifest: dict,
             evaluation = nominal if scale == 1.0 else evaluate(
                 config.perturbed(parameter, scale), manifest, controller, controller_config=config)
             runs.append({"parameter": parameter, "scale": scale, "evaluation": evaluation})
-    return {"schema_version": 1, "controller": controller, "fixed_nominal_controller": True,
+    return _jsonable({"schema_version": 1, "controller": controller if isinstance(controller, str) else "callable",
+            "fixed_nominal_controller": True,
             "starts_sha256": manifest.get("sha256"), "scales": list(scales),
             "unique_evaluation_runs": 1 + 4 * (len(scales)-1),
             "unique_episodes": len(manifest["starts"]) * (1 + 4 * (len(scales)-1)),
-            "nominal_reused_across_parameters": True, "runs": runs}
+            "nominal_reused_across_parameters": True, "runs": runs})
 
 
 def benchmark(config: SimConfig, steps: int = 2000, seed: int = 7) -> dict:

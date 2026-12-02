@@ -43,6 +43,7 @@ for path in (PROJECT_ROOT, PROJECT_ROOT / "simulator" / "src"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+from scripts.probe_task_episode import _restore_base
 from ksp_env import Action, KSPConnectionError, KSPEnv, Observation
 from mun_lander.config import SimConfig
 from mun_lander.physics import integrate_free
@@ -75,28 +76,7 @@ def _state_from_observation(observation: Observation) -> LanderState:
     )
 
 
-def _state_from_tick_sample(sample: dict[str, Any], fuel: float) -> LanderState:
-    attitude_xyzw = sample["attitude_quaternion"]
-    return LanderState(
-        position=np.asarray(sample["position_m"], dtype=np.float64),
-        velocity=np.asarray(sample["velocity_m_s"], dtype=np.float64),
-        quaternion=np.asarray(
-            (
-                attitude_xyzw[3],
-                attitude_xyzw[0],
-                attitude_xyzw[1],
-                attitude_xyzw[2],
-            ),
-            dtype=np.float64,
-        ),
-        angular_velocity=np.asarray(
-            sample["angular_velocity_rad_s"], dtype=np.float64
-        ),
-        fuel=float(fuel),
-    )
-
-
-def _tick_sample_vector(sample: dict[str, Any], fuel: float) -> np.ndarray:
+def _tick_sample_vector(sample: dict[str, Any]) -> np.ndarray:
     """Convert one raw tick sample to the simulator's 14-wide layout."""
 
     attitude_xyzw = sample["attitude_quaternion"]
@@ -109,7 +89,7 @@ def _tick_sample_vector(sample: dict[str, Any], fuel: float) -> np.ndarray:
             attitude_xyzw[1],
             attitude_xyzw[2],
             *sample["angular_velocity_rad_s"],
-            float(fuel),
+            float(sample["main_engine_fuel"]),
         ),
         dtype=np.float64,
     )
@@ -224,6 +204,7 @@ def _sample_summary(sample: dict[str, Any]) -> dict[str, Any]:
         "attitude_quaternion_xyzw": _vector(sample["attitude_quaternion"]),
         "angular_velocity_rad_s": _vector(sample["angular_velocity_rad_s"]),
         "speed_m_s": float(sample["speed_m_s"]),
+        "main_engine_fuel_kg": float(sample["main_engine_fuel"]),
         "angular_speed_rad_s": float(sample["angular_speed_rad_s"]),
         "leg_count": int(sample["leg_count"]),
         "grounded_legs": int(sample["grounded_legs"]),
@@ -328,6 +309,7 @@ def _run_case(
         # case.  A fresh save can otherwise spend the first ticks just
         # accepting the new control state; that transient belongs to reset,
         # not to the actuator comparison.
+        env.observe_episode_start()
         warmup = env.step_tick(Action())
         sim_start = _state_from_observation(warmup.observation)
         sim_state = sim_start.copy()
@@ -380,7 +362,7 @@ def _run_case(
                         "ksp": _sample_summary(sample),
                         "sim": _vector(sim_state.observation()),
                         "error": _compare_vectors(
-                            _tick_sample_vector(sample, sim_state.fuel),
+                            _tick_sample_vector(sample),
                             np.asarray(sim_state.observation()),
                         ),
                     }
@@ -459,7 +441,7 @@ def _run_contact_case(
     max_steps = max(1, max_steps)
 
     with env.control_session():
-        start = env.observe()
+        start, _, _ = env.observe_episode_start()
         sim = LanderEnv(config=sim_config)
         _, sim_info = sim.reset(
             options={"initial_state": _state_from_observation(start)}
@@ -669,17 +651,6 @@ def _summarize(report: dict[str, Any]) -> dict[str, Any]:
             ),
         }
     return summary
-
-
-def _restore_base(env: KSPEnv, base_save: str) -> dict[str, Any]:
-    conn = env.connection
-    conn.space_center.load(base_save)
-    conn.krpc.paused = True
-    return {
-        "save_name": base_save,
-        "paused": bool(conn.krpc.paused),
-        "vessel": conn.space_center.active_vessel.name,
-    }
 
 
 def _write_report(report: dict[str, Any], output: Path | None) -> None:

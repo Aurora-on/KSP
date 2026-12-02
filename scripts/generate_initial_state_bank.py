@@ -103,18 +103,24 @@ def _envelope_check(observed, scenario) -> dict:
     }
 
 
+def _load_paused(env: KSPEnv, name: str):
+    _, _, vessel, _ = env._load_named_save(name, timeout_s=env.config.timeout_s)
+    env.connection.krpc.paused = True
+    return vessel
+
+
 def _apply_runtime_state(
     env: KSPEnv,
     state,
     *,
+    vessel,
     position_offset: list[float],
     velocity_offset: list[float],
     altitude_offset_m: float,
     vertical_velocity_offset_m_s: float,
     body_z_direction,
     angular_velocity_rad_s,
-) -> tuple[dict, any, any]:
-    vessel = env.connection.space_center.active_vessel
+) -> tuple[dict, object]:
     state_to_apply = InitialState(
         clearance_m=(
             state.clearance_m + altitude_offset_m + position_offset[2]
@@ -144,7 +150,7 @@ def _apply_runtime_state(
         "main_engine_fuel": observation.main_engine_fuel,
     }
     flight = vessel.flight(vessel.orbit.body.reference_frame)
-    return observed, vessel, flight
+    return observed, flight
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -247,9 +253,7 @@ def main() -> int:
             print(f"NOT_READY: Flight scene required, current scene is {scene}", file=sys.stderr)
             return 2
 
-        conn.space_center.load(args.base_save)
-        conn.krpc.paused = True
-        base_vessel = conn.space_center.active_vessel
+        base_vessel = _load_paused(env, args.base_save)
         base_legs = _legs(base_vessel)
         report["base_legs"] = base_legs
         report["base_gear"] = bool(base_vessel.control.gear)
@@ -278,11 +282,11 @@ def main() -> int:
                     observed_clearance = None
                     envelope = None
                     for attempt in range(4):
-                        conn.space_center.load(args.base_save)
-                        conn.krpc.paused = True
-                        observed, vessel, flight = _apply_runtime_state(
+                        vessel = _load_paused(env, args.base_save)
+                        observed, flight = _apply_runtime_state(
                             env,
                             state,
+                            vessel=vessel,
                             position_offset=position_offset,
                             velocity_offset=velocity_offset,
                             altitude_offset_m=args.altitude_offset_m,
@@ -360,8 +364,7 @@ def main() -> int:
                             + args.vertical_velocity_offset_m_s
                             + velocity_offset[2],
                         )
-                        conn.space_center.load(args.base_save)
-                        conn.krpc.paused = True
+                        _load_paused(env, args.base_save)
                         info = env.create_initial_save(
                             save_name,
                             position_m=requested_position,
@@ -488,8 +491,7 @@ def main() -> int:
                     f"legs_deployed={bool(entry.get('legs')) and all(leg['deployed'] for leg in entry['legs'])}"
                 )
 
-        conn.space_center.load(args.base_save)
-        conn.krpc.paused = True
+        _load_paused(env, args.base_save)
     except KeyboardInterrupt:
         return 130
     finally:

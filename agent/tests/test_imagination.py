@@ -95,6 +95,108 @@ def test_pathwise_actor_gradient_and_critic_target(monkeypatch, terminal_value, 
     torch.testing.assert_close(wm.weight, original)
 
 
+def test_distance_cost_uses_metric_first_contact_xy_and_retains_pathwise_gradient():
+    spec = {"scales": {"position": 100., "velocity": 10.}, "control_dt": .1}
+    state, following = torch.zeros(5, 18), torch.zeros(5, 18)
+    # First row descends through the surface halfway through the control interval.
+    # Its XY moves from (0, 0) to (6, 8) m; first contact is at (3, 4) m.
+    state[:, 2] = .05 / 100.
+    state[:, 5] = -1. / 10.
+    following[:, :2] = torch.tensor([.06, .08])
+    following[:, 16] = 1.
+    following[1, :2] = 0.  # touchdown at the centre
+    following[2, 16] = 0.  # still airborne
+    following[4, :2] *= .4  # 2 m inside the target still costs 20 points
+    following.requires_grad_()
+    seen = torch.tensor([False, False, False, True, False])
+    cost, seen = imagination.first_touchdown_distance_cost(state, following, seen, spec, 10.)
+    torch.testing.assert_close(cost, torch.tensor([50., 0., 0., 0., 20.]))
+    assert seen.tolist() == [True, True, False, True, True]
+    cost.sum().backward()
+    torch.testing.assert_close(following.grad[0, :2], torch.tensor([300., 400.]))
+    assert torch.isfinite(following.grad).all()
+    assert not following.grad[1:4].any()
+    following.grad = None
+    cost, _ = imagination.first_touchdown_distance_cost(
+        state, following, torch.tensor([False, False, False, True, False]), spec, 10., free_radius_m=2.5)
+    torch.testing.assert_close(cost, torch.tensor([25., 0., 0., 0., 0.]))
+    cost.sum().backward()
+    torch.testing.assert_close(following.grad[0, :2], torch.tensor([300., 400.]))
+    assert not following.grad[1:].any()
+
+
+@pytest.mark.parametrize("cost_per_m", [0., 10.])
+def test_distance_cost_applied_once_per_episode_in_actor_update(monkeypatch, cost_per_m):
+    class LandingModel(nn.Module):
+        spec = {"scales": {"position": 10., "velocity": 2.}, "control_dt": .1}
+
+        def __init__(self):
+            super().__init__()
+            self.contacts = iter([False, True, False, True])
+
+        def step(self, state, action):
+            following = state.clone()
+            following[:, 0] += action[:, 0]
+            following[:, 16] = next(self.contacts)
+            return following, None, None
+
+    starts = torch.zeros(3, 18)
+    starts[:, :2] = torch.tensor([.3, .4])
+    starts[1, 16] = 1.
+    # The third origin is airborne after a contact in its recorded history.
+    previously_touched = torch.tensor([False, False, True])
+    actor, critic = nn.Linear(18, 4, bias=False), Critic(width=8)
+    nn.init.zeros_(actor.weight)
+    monkeypatch.setattr(imagination, "task_reward", lambda s, a, ns, p, spec:
+                        (a[:, 0] * 0, torch.full_like(a[:, 0], .75)))
+    stats = update_actor_critic(
+        LandingModel(), actor, critic, starts, torch.optim.SGD(actor.parameters(), lr=0),
+        torch.optim.SGD(critic.parameters(), lr=0), horizon=4, gamma=.5, actor_terminal_value=False,
+        imagination_touchdown_distance_cost_per_m=cost_per_m, touchdown_before_start=previously_touched)
+    # Only the first row is eligible. It lands twice, at t=1 and t=3.
+    expected_return = -.5 * .75 * 5. * cost_per_m / 3
+    assert stats["imagined_return"] == pytest.approx(expected_return)
+    assert stats["actor_loss"] == pytest.approx(-expected_return)
+    if cost_per_m:
+        assert stats["imagined_touchdown_distance_cost"] == pytest.approx(-expected_return)
+        assert stats["actor_grad_norm"] > 0
+    else:
+        assert "imagined_touchdown_distance_cost" not in stats
+
+
+@pytest.mark.parametrize("free_radius", [0., 2.5])
+def test_airborne_endpoint_cost_only_for_outstanding_live_landing(monkeypatch, free_radius):
+    class WindowModel(nn.Module):
+        spec = {"scales": {"position": 10., "velocity": 1.}, "control_dt": .1,
+                "source_config": {"max_horizontal_distance": 20.}}
+
+        def step(self, state, action):
+            following = state.clone()
+            following[:, 0] += action[:, 0]
+            following[1, 16] = 1.  # first contact occurred inside the window
+            return following, None, None
+
+    starts = torch.zeros(5, 18)
+    starts[:, :2] = torch.tensor([.3, .4])  # 5 metres
+    starts[4, 0] = 4.  # bounded extrapolation outside the flight envelope
+    previously_touched = torch.tensor([False, False, True, False, False])
+    survival = torch.tensor([.75, .75, .75, 0., .75])
+    actor, critic = nn.Linear(18, 4, bias=False), Critic(width=8)
+    nn.init.zeros_(actor.weight)
+    monkeypatch.setattr(imagination, "task_reward", lambda s, a, ns, p, spec: (0*a[:, 0], survival))
+    stats = update_actor_critic(
+        WindowModel(), actor, critic, starts, torch.optim.SGD(actor.parameters(), lr=0),
+        torch.optim.SGD(critic.parameters(), lr=0), horizon=2, gamma=.5, actor_terminal_value=False,
+        imagination_touchdown_distance_cost_per_m=10., touchdown_before_start=previously_touched,
+        imagination_airborne_endpoint_distance_cost=True, touchdown_distance_free_radius_m=free_radius)
+    touchdown = (5. - free_radius) * 10 / 5
+    endpoint = .5**2 * .75**2 * (5 + 20 - 2*free_radius) * 10 / 5
+    assert stats["imagined_airborne_endpoint_distance_cost"] == pytest.approx(endpoint)
+    assert stats["imagined_touchdown_distance_cost"] == pytest.approx(touchdown)
+    assert stats["actor_loss"] == pytest.approx(touchdown + endpoint)
+    assert stats["actor_grad_norm"] > 0.
+
+
 def test_observation_history_and_cpu_policy_checkpoint(tmp_path):
     spec = deterministic_spec(SimConfig())
     actor = Actor(width=12, vertical_only=True)
