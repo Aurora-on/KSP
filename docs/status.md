@@ -1,6 +1,6 @@
 # Current status
 
-Last reviewed: 2026-12-01
+Last reviewed: 2026-12-02
 
 This page is the single current-status entry point. It does not replace the
 task contract, decision log or validation record. Follow the
@@ -14,7 +14,7 @@ task contract, decision log or validation record. Follow the
 
 ## Apollo simulator and agent
 
-- The scripted baseline completed the 100 fixed simulator starts. The Apollo S1 world model failed its all-altitude motion criterion. The validation-selected S3 policy (seed 32, round 2) and its behavior clone have independent fixed-test results. Target accuracy deteriorated at later online rounds on all three seeds. [Apollo results](validation.md)
+- The validation-selected Apollo policy uses a 1-point-per-metre imagined first-touch cost and post-training horizontal guidance calibration. On 300 separate initial states it achieved 300 safe landings inside 5 m, averaging 61.96 kg of propellant and 1.24 m error. A pure S3 run at 2 points/m passed the original three-seed qualification and achieved 300/300 on the same additional test, averaging 72.30 kg. The frozen calibrated policy also achieved 300/300 with a 20 ms throttle delay. The Apollo S1 model still failed its all-altitude motion criterion. The learned policy has been exercised through Fake kRPC and awaits a live KSP flight. [Apollo results](validation.md)
 - Four pretraining/imagination combinations have been rehearsed on frozen Mock data. The training and evaluation interfaces track physical interactions, failures and imagined updates separately. The formal KSP comparisons still need a frozen real collection and evaluation bank. [Experiment framework](../agent/docs/OFFLINE_COMPARISON.md)
 
 ## KSP integration

@@ -1,4 +1,5 @@
 """Online model fitting and short-horizon policy training in the landing simulator."""
+import hashlib
 import json
 import os
 import math
@@ -59,11 +60,20 @@ def _check_config(c):
         raise ValueError("unknown policy-gradient estimator")
     use_value = c.get("actor_terminal_value", True)
     distance_cost = c.get("imagination_horizontal_cost_multiplier", 1.0)
+    touchdown_cost = c.get("imagination_touchdown_distance_cost_per_m", 0.)
+    endpoint_cost = c.get("imagination_airborne_endpoint_distance_cost", False)
+    free_radius = c.get("touchdown_distance_free_radius_m", 0.)
     if type(use_value) is not bool:
         raise ValueError("actor_terminal_value must be a boolean")
     if type(distance_cost) not in (float, int) or not math.isfinite(distance_cost) or distance_cost < 0:
         raise ValueError("imagination_horizontal_cost_multiplier must be nonnegative and finite")
-    if c.get("estimator") == "sampled" and (not use_value or distance_cost != 1.0):
+    if type(touchdown_cost) not in (int, float) or not math.isfinite(touchdown_cost) or touchdown_cost < 0:
+        raise ValueError("imagination_touchdown_distance_cost_per_m must be nonnegative and finite")
+    if type(endpoint_cost) is not bool or (endpoint_cost and not touchdown_cost):
+        raise ValueError("imagination_airborne_endpoint_distance_cost requires a boolean and, if enabled, a positive touchdown cost")
+    if type(free_radius) not in (float, int) or not math.isfinite(free_radius) or free_radius < 0 or (free_radius and not touchdown_cost):
+        raise ValueError("touchdown_distance_free_radius_m requires a finite nonnegative radius and a touchdown cost")
+    if c.get("estimator") == "sampled" and (not use_value or distance_cost != 1.0 or touchdown_cost != 0.):
         raise ValueError("custom actor terminal value and imagination distance cost require pathwise updates")
     if c.get("estimator") == "sampled" and not (math.isfinite(c["action_std"]) and c["action_std"] > 0):
         raise ValueError("sampled policy needs a positive, finite Gaussian standard deviation")
@@ -93,7 +103,7 @@ def _counts(size, fraction):
     return first, size - first
 
 
-def _sample_starts(pool, strata, rng, count, fraction):
+def _sample_start_indices(pool, strata, rng, count, fraction):
     # Uniform origins and reset distributions are sampled independently within each replay source.
     n_near = round(count * fraction) if len(strata[0]) else 0
     parts = [rng.integers(len(pool.current), size=count - n_near)]
@@ -107,7 +117,29 @@ def _sample_starts(pool, strata, rng, count, fraction):
             remaining -= quota
     parts.append(rng.choice(strata[0], remaining))
     selected = np.concatenate(parts)
-    return pool.current[torch.as_tensor(selected, device=pool.current.device)]
+    return torch.as_tensor(selected, device=pool.current.device)
+
+
+def _sample_starts(pool, strata, rng, count, fraction):
+    return pool.current[_sample_start_indices(pool, strata, rng, count, fraction)]
+
+
+def _touchdown_history(pool, rows):
+    """Whether first contact has happened by each candidate rollout origin."""
+    grounded = pool.current[:, 16].detach().cpu().numpy() > 0
+    seen = np.zeros(len(grounded), dtype=bool)
+    for offset, length, row in zip(pool.offsets, pool.lengths, rows, strict=True):
+        episode = slice(offset, offset + length)
+        if "first_touchdown_frame" not in row:
+            # Older collections only expose contact at observation boundaries.
+            seen[episode] = np.logical_or.accumulate(grounded[episode])
+            continue
+        frame = row["first_touchdown_frame"]
+        if frame is not None:
+            if type(frame) is not int or not 0 <= frame <= length:
+                raise ValueError("first_touchdown_frame is outside the replay episode")
+            seen[offset + frame:offset + length] = True
+    return torch.as_tensor(seen, device=pool.current.device)
 
 
 def _near(pool, spec, config):
@@ -312,6 +344,8 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
     wm_arch = {k:initial["config"].get(k, False) for k in ("width", "event_weight", "kinematic", "contact_margin")}
     static = EpisodeWindows(prefill, meta, spec, device)
     near_static = _near(static, spec, c)
+    touchdown_cost = c.get("imagination_touchdown_distance_cost_per_m", 0.)
+    static_contact = _touchdown_history(static, meta["episode_provenance"]) if touchdown_cost else None
     actor = Actor(c["actor_width"], vertical_only=not is_nominal, yaw_invariant=c.get("yaw_invariant", False)).to(device)
     critic = Critic(c["critic_width"], c["value_scale"], upper_bound=c.get("critic_upper_bound"),
                     yaw_invariant=c.get("yaw_invariant", False)).to(device)
@@ -327,6 +361,8 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
     provenance = dict(config=c, seed=seed, device=str(device), prefill_replay_sha256=meta["replay_sha256"],
                       prefill_manifest_sha256=meta["train_manifest_sha256"], pretrained_sha256=file_hash(world_model_path),
                       validation_sha256=manifest["sha256"])
+    if static_contact is not None:
+        provenance["prefill_touchdown_history_sha256"] = hashlib.sha256(static_contact.cpu().numpy().tobytes()).hexdigest()
     checkpoints = out / "checkpoints"
     latest = checkpoints / "latest.pt"
     fifo, outcomes = [], []
@@ -393,6 +429,10 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
     else:
         update_options["actor_terminal_value"] = c.get("actor_terminal_value", True)
         update_options["imagination_horizontal_cost_multiplier"] = c.get("imagination_horizontal_cost_multiplier", 1.0)
+        if touchdown_cost:
+            update_options["imagination_touchdown_distance_cost_per_m"] = touchdown_cost
+            update_options["imagination_airborne_endpoint_distance_cost"] = c.get("imagination_airborne_endpoint_distance_cost", False)
+            update_options["touchdown_distance_free_radius_m"] = c.get("touchdown_distance_free_radius_m", 0.)
 
     def commit(iteration, improved):
         progress["iteration"] = iteration
@@ -460,6 +500,7 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
             progress["env_steps"] += record["env_steps"]
             live = EpisodeWindows(Replay(fifo), {"episode_provenance":outcomes}, spec, device)
             near_live = _near(live, spec, c)
+            live_contact = _touchdown_history(live, outcomes) if touchdown_cost else None
             wm_counts = _counts(c["wm_batch"], c["prefill_fraction"])
             totals = Counter()
             wm_time = time.monotonic()
@@ -480,8 +521,12 @@ def _train(config, prefill_path, world_model_path, validation_path, out, seed, d
             gradient_time = time.monotonic()
             for _ in range(c["actor_updates"]):
                 check_budget()
-                starts = torch.cat([_sample_starts(pool,near,rng,n,c["near_fraction"]) for pool,near,n in
-                                    zip((static,live),(near_static,near_live),counts,strict=True)])
+                static_indices = _sample_start_indices(static, near_static, rng, counts[0], c["near_fraction"])
+                live_indices = _sample_start_indices(live, near_live, rng, counts[1], c["near_fraction"])
+                starts = torch.cat((static.current[static_indices], live.current[live_indices]))
+                if touchdown_cost:
+                    update_options["touchdown_before_start"] = torch.cat((static_contact[static_indices],
+                                                                          live_contact[live_indices]))
                 metrics = actor_update(model, actor, critic, starts, opt_a, opt_v, **update_options)
                 for key,value in metrics.items():
                     totals[key] += value/c["actor_updates"]

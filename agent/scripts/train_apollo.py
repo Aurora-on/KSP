@@ -13,6 +13,7 @@ from mun_agent.policy import load_policy, policy_checkpoint
 ROOT = Path(__file__).resolve().parents[2]
 RECIPES = ROOT / "agent" / "configs"
 APOLLO = ROOT / "simulator" / "configs" / "apollo.json"
+APOLLO_POLICY = RECIPES / "s3_apollo.json"
 
 
 def write_json(path, record):
@@ -21,11 +22,11 @@ def write_json(path, record):
         output.write("\n")
 
 
-def train(out, device, seed, smoke):
+def train(out, device, seed, smoke, policy_config=APOLLO_POLICY):
     out.mkdir(parents=True, exist_ok=False)
     vehicle = SimConfig.from_json(APOLLO)
     world_model = json.loads((RECIPES / "s1-contact.json").read_text())
-    policy = json.loads((RECIPES / "s3_nominal.json").read_text())
+    policy = json.loads(policy_config.read_text())
     if smoke:
         world_model.update(updates=16, batch_size=32, width=32, checkpoint_every=8, cpu_threads=1)
         policy.update(iterations=1, cpu_threads=1, collect_episodes=1, fifo_episodes=2,
@@ -90,7 +91,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path, help="new directory for datasets, checkpoints and logs")
     parser.add_argument("--seed", type=int, default=31)
+    parser.add_argument("--policy-config", type=Path, default=APOLLO_POLICY,
+                        help="S3 training recipe (default: calibrated Apollo)")
     parser.add_argument("--device", choices=["cpu", "mps", "cuda", "auto"], default="cpu")
     parser.add_argument("--smoke", action="store_true", help="use a small data and update budget for a wiring check")
     args = parser.parse_args()
-    train(args.out.resolve(), args.device, args.seed, args.smoke)
+    train(args.out.resolve(), args.device, args.seed, args.smoke, args.policy_config)

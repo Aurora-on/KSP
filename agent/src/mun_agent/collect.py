@@ -43,7 +43,8 @@ def _apply_hard_landing(action, obs, vehicle, perturbation):
 def _collect_episode(env, start, controller, noise_std, hard_parameters, action_transform=None):
     # A separate RNG stream keeps action noise independent of reset-state draws.
     rng = np.random.default_rng([start["seed"], 1])
-    obs, _ = env.reset(seed=start["seed"], options={"initial_state": start["initial_state"]})
+    obs, reset_info = env.reset(seed=start["seed"], options={"initial_state": start["initial_state"]})
+    first_touchdown_frame = 0 if reset_info.get("contact", False) else None
     observations = [obs.copy()]
     durations = []
     actions, rewards, terminations, truncations = [], [], [], []
@@ -63,6 +64,8 @@ def _collect_episode(env, start, controller, noise_std, hard_parameters, action_
             action = action_transform(action)
         obs, reward, terminated, truncated, info = env.step(action.astype(np.float32))
         observations.append(obs.copy())
+        if first_touchdown_frame is None and info.get("touchdown") is not None:
+            first_touchdown_frame = len(observations) - 1
         actions.append(info["applied_action"].copy())
         rewards.append(reward)
         durations.append(info["dt"])
@@ -83,6 +86,7 @@ def _collect_episode(env, start, controller, noise_std, hard_parameters, action_
     touchdown = info.get("touchdown")
     outcome = {
         "status": info["status"],
+        "first_touchdown_frame": first_touchdown_frame,
         "touchdown_speed": touchdown["speed"] if touchdown is not None else None,
         "touchdown_tilt_deg": touchdown["tilt_deg"] if touchdown is not None else None,
     }
