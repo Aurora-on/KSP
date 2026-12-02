@@ -49,18 +49,18 @@ task contract, decision log or validation record. Follow the
   reached `5/5` safe on two runs. These are adapter regression runs, not the
   final fixed bank or training split.
 - The episode state now records part count, leg count and broken legs, and
-  classifies part/leg loss or a broken leg as `crash` with a `damage_reason`.
-  A live `55.23 m/s` impact reduced the vessel from 46 to 9 parts and set
-  `part_loss`; lower-energy crashes kept all 46 parts. This is a presence
-  check, not a separate numeric damage threshold; no threshold is planned.
+  classifies observed part/leg loss or a broken leg as `crash` with a
+  `damage_reason`. A live `55.23 m/s` impact reduced the vessel from 46 to 9
+  parts; lower-energy crashes kept all 46 parts. Task semantics are in
+  [task-spec.md](task-spec.md).
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent
   one-tick main-engine command delay; free-fall contact status agrees. The
   detector now uses the unclamped clearance crossing and retains the last
   airborne sample, which removed the observed `3 m/s` post-impact touchdown
   events. Scripted safe landing is now verified from the base and a fixed low
-  snapshot; part damage is recorded as a presence check and reward integration
-  remains open. Agent training is not yet wired to KSP.
+  snapshot; damage integrity is recorded and reward integration remains open.
+  Agent training is not yet wired to KSP.
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 
@@ -80,9 +80,8 @@ task contract, decision log or validation record. Follow the
 - KSP 10 Hz terminal plumbing and scripted safe landing are verified from the
   base, a fixed low snapshot, a 20-state runtime sample and a five-state fixed
   regression bank. The full runtime/fixed acceptance bank and policy transfer
-  remain open. Part damage is a presence check, not a numeric threshold. The
-  base craft file, loaded part fingerprint and save hashes are recorded
-  locally.
+  remain open. The base craft file, loaded part fingerprint and save hashes are
+  recorded locally.
 
 Work items and dependencies: [todo.md](todo.md)  
 Development order: [roadmap.md](roadmap.md)
