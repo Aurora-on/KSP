@@ -2,6 +2,431 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-01 — KSP task profile smoke and reset pilot
+
+The nominal task profile now uses
+`Mun landing-apollo-candidate-140p5-100m-legs` and
+`[action].rcs_semantics = "normalized_input"`. A live task-profile smoke loaded
+the base with `reset()` (`mode="named_save"`, vessel `阿卡佩罗-登录器`, Flight
+scene, UT `406.06 s`), observed `85.69 m` contact-patch clearance and `1700 kg`
+main fuel, then ran one zero-action `0.1 s` step with five physics ticks and
+status `flying` (post-step clearance `84.36 m`). The base was restored and paused.
+
+A seed-33 runtime reset pilot generated five states from the declared initial
+state distribution and applied each after loading the base. All `5/5` observed
+states were inside the envelope after two or three best-effort attempts:
+
+- observed clearance: `85.0–102.5 m`;
+- observed tilt: `3.6–10.8°`;
+- observed angular speed: `0.027–0.045 rad/s`;
+- no reset errors.
+
+This is a pilot, not the final fixed bank: the full seed/count/split decision
+and persisted evaluation bank remain open. `initial_state_ready` and
+`reset_step_validated` stay `false`.
+
+### Low-altitude runtime injection probe
+
+A separate attempt to create low-altitude starts with
+`reset(initial_state=...)` at requested clearances of `20`, `10` and `5 m`
+left the active Apollo-like vessel with mass `0.0 kg` and no readable
+LiquidFuel/Oxidizer resources; `observe()` then raised `VesselError`. A
+`create_initial_save(..., position_m=(0, 0, 2))` attempt failed the same way.
+The task-profile runtime pilot at `80–120 m` succeeded, so this is a
+low-altitude reset limitation, not a general reset failure.
+
+The failure was isolated to kRPC `Debug.set_position` itself: starting from the
+intact Apollo base, a direct `set_position` call at `20 m` changed the active
+vessel from `4858.5 kg` with resources to `0.0 kg` with no resources before
+`set_velocity` or any adapter call ran. The vessel name and loaded state
+remained, but its parts were gone. The low-altitude-drop approach is therefore
+blocked; the scripted episode used the normal base descent instead.
+
+kRPC 0.7.0 documents `Debug.set_position` as moving the active vessel while
+leaving its velocity unchanged and as the inverse of `Vessel.position`; it does
+not document a low-altitude restriction. The 0.7.0 source implements it by
+building a state-vector orbit and calling the game's `SetShipOrbit`, then
+waiting for the vessel to unpack; `SetLanded` is a separate surface operation
+that explicitly sets the landed situation. The upstream Debug tests exercise
+`set_position` only from a 100 km circular orbit and exercise `set_landed`, not
+low-altitude `set_position`. The upstream issue tracker was searched: #145 and
+#799 are teleport/position feature requests, #752 documents physics-range
+position errors, and #352 documents an older landing-telemetry limitation;
+no issue specifically describing low-altitude `set_position` destroying parts
+was found. This points to an untested KSP orbit-teleport boundary rather than a
+kRPC transport bug; the exact KSP mechanism is not yet proven.
+
+## 2026-12-01 — Task-profile episode mechanics
+
+`scripts/probe_task_episode.py` was used against the frozen task profile to
+check 10 Hz episode mechanics, not landing quality.
+
+- Zero action: `56` recorded steps, `5` physics ticks per step, `0.100 s`
+  measured UT delta for every step. The craft reached `crash` at step `55`
+  (`5.62 s`) with first-touch speed `19.76 m/s`; no main fuel was consumed.
+- Simulator `ScriptedController` as an external test policy: `317` steps,
+  `5` physics ticks per step, `0.100 s` UT delta for every step. It reached
+  `safe_landing` at step `316` (`31.72 s`), with first pre-impact touchdown
+  `0.418 m/s`, tilt `0.257°`, angular speed `0.0103 rad/s`, landing error
+  `0.320 m`, and `74.95 kg` main fuel consumed. `touchdown_count=2`; the second
+  contact was a settling recontact and did not reclassify the first touchdown.
+  The 5 s stable window completed. `vessel_destroyed=false` and
+  `observation_stale=false`.
+
+A fixed low-altitude snapshot was created without low-altitude Debug
+injection: the Apollo base was flown down by the external ScriptedController,
+saved through `SpaceCenter.save` at about `19.8 m`, and reloaded. The loaded
+state is authoritative: `10.7–11.1 m` clearance, `-5.1 m/s` vertical speed,
+`1660.9 kg` main fuel. A scripted episode from that snapshot used `141` steps,
+`0.1 s` and five physics ticks per step, and reached `safe_landing` at
+`14.14 s`. First pre-impact touchdown was `0.420 m/s`, tilt `0.295°`, angular
+speed `0.0090 rad/s`, landing error `0.388 m`, and `66.38 kg` main fuel
+consumed. `touchdown_count=1`.
+
+The solver now applies the touchdown speed/tilt/angular limits only to the
+first pre-impact sample. KSP's post-contact collision/suspension transients
+and later recontacts are recorded but do not reclassify that touchdown; the
+stable window still requires continuous contact. The scripted results are
+adapter/test-policy evidence from the base and a fixed low snapshot, not a
+random-task-distribution acceptance run.
+
+Both fixed-snapshot and base runs restored the task base and left the game
+paused. These results verify task-profile reset/step timing, first-touch safety
+and a scripted safe landing. They do not validate the full task distribution or
+policy transfer; the scripted controller is an external test policy, not the
+learned policy.
+
+## 2026-12-01 — Runtime initial-state scripted acceptance smoke
+
+`scripts/probe_task_acceptance.py` samples the frozen `[scenario]` runtime
+distribution, applies each state through the best-effort `KSPEnv.reset`
+path with at most four correction attempts, runs the external
+`ScriptedController`, and restores the Apollo base afterwards. The command
+was:
+
+```sh
+.venv/bin/python scripts/probe_task_acceptance.py --execute \
+  --seed 33 --count 5 --output reports/ksp-runtime-acceptance-seed33.json
+```
+
+All five sampled episodes reached `safe_landing` inside the target. The
+observed starts were `85.2–102.2 m` clearance, `-3.07` to `-6.59 m/s`
+vertical speed, `3.59–10.82°` tilt and `0.0267–0.0448 rad/s` angular speed.
+Runtime reset needed two attempts for three samples and three attempts for two
+samples; there were no reset failures. First-touch pre-impact speed was
+`0.419–0.518 m/s`, tilt `0.467–1.663°` and angular speed
+`0.0037–0.0071 rad/s`. Landing error was `0.282–2.663 m` (mean `1.616 m`),
+mean main fuel used was `71.71 kg`, and no episode reported vessel destruction
+or stale observations. Two episodes recorded a settling recontact but did not
+reclassify the first touchdown.
+
+During this run the runtime reset path exposed a pause-state bug: `Debug`
+initial-state writes leave the game paused, and `next_tick()` returned with a
+zero UT delta. `_advance` now resumes the game only after the tick is held, so
+the first action starts at the reset boundary. A unit test covers the pause
+resume.
+
+This is a five-sample adapter smoke run with the same seed used for the reset
+pilot; it is not the final fixed bank, a training split or a task-readiness
+acceptance. The readiness flags remain false.
+
+## 2026-12-02 — Expanded runtime and fixed regression bank
+
+The runtime acceptance probe was expanded to 20 sampled states and repeated
+once with the same seed:
+
+```sh
+.venv/bin/python scripts/probe_task_acceptance.py --execute \
+  --seed 33 --count 20 --output reports/ksp-runtime-acceptance-seed33-20.json
+.venv/bin/python scripts/probe_task_acceptance.py --execute \
+  --seed 33 --count 20 --output reports/ksp-runtime-acceptance-seed33-20-repeat.json
+```
+
+Both runs reached `20/20` `safe_landing` and `20/20` safe-in-target with no
+reset failures. The first run needed two reset attempts for 10 states and three
+for 10 states; the repeat needed two for 9 and three for 11. Observed starts
+were `81.59–102.10 m` clearance, `-7.80` to `-3.04 m/s` vertical speed,
+`2.70–11.96°` tilt and `0.0113–0.0473 rad/s` angular speed. Landing error was
+`0.279–2.996 m` (mean `1.526 m`) and mean main fuel used was `71.69 kg`. The
+repeat had `81.56–116.80 m` clearance, `-7.87` to `-3.00 m/s` vertical speed,
+`2.66–11.96°` tilt, `0.0113–0.0499 rad/s` angular speed, mean landing error
+`1.505 m` and mean fuel `71.96 kg`. Same requested states did not reproduce
+the exact observed start: one retry sequence moved from `101.33 m` to
+`116.80 m` and changed fuel use from `73.23 kg` to `79.07 kg`, while remaining
+inside the envelope and safe. This confirms runtime reset is best-effort, not
+an exact initial-state reproduction.
+
+A five-state fixed regression bank was selected from the same deterministic
+sequence at indices `0,7,10,11,18` to cover nominal, high vertical speed, high
+tilt, high angular speed and high landing-error cases:
+
+| Index | Save | Observed clearance (m) | Reset attempts | Save SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| 0 | `Mun landing-regression-140p5-33-00` | 89.72 | 2 | `d4dd20e1b9ad72faa13ec1c4fdef32846e8cd4081993d3b74e9a796db3899778` |
+| 7 | `Mun landing-regression-140p5-33-07` | 90.15 | 1 | `952765bc1ef9591659e5bd34f61c27b5bc96341f3bd3df3da074e09670336f40` |
+| 10 | `Mun landing-regression-140p5-33-10` | 82.69 | 3 | `b01751ccabc5fb50a3f60356b5d1e2121d07a32b41e2797d49c3be5c89cd6f95` |
+| 11 | `Mun landing-regression-140p5-33-11` | 81.72 | 3 | `3f07b726c13abc3f6b211e65ddd5249f02ead92d79b5289f545a55de25fc64b7` |
+| 18 | `Mun landing-regression-140p5-33-18` | 87.37 | 3 | `bf125e55c2c264595d9a37df18a22081ea7031f0e204d02a30c9dbef60771620` |
+
+The bank was generated with `create_initial_save` at the verified `80–120 m`
+range and all entries reloaded with `within_frozen_envelope=true` and four
+deployed legs. Running the external scripted policy twice from each save gave
+`5/5` safe and safe-in-target both times. First-run landing errors were
+`0.866–2.943 m`, first-touch speeds `0.441–0.556 m/s`, tilts `0.440–1.948°`
+and angular speeds `0.00115–0.00801 rad/s`; the repeat stayed safe with
+landing errors `0.843–2.922 m`. Mean main fuel used was `70.75 kg` on the
+first run and `70.73 kg` on the repeat. The five save hashes above identify the
+local snapshots; the craft source and loaded-part fingerprint are recorded in
+the next section.
+
+These results cover a small fixed regression bank, not a formal evaluation
+split or a task-readiness acceptance. The runtime sample's 20/20 result still
+has a wide confidence bound and the readiness flags remain false.
+
+## 2026-12-02 — Damage detection and craft identity
+
+The episode state now records part count, leg count and broken legs from each
+tick sample. A conservative integrity check marks an episode `crash` when the
+part count or leg count decreases, a leg is broken, or KSP reports the vessel
+as destroyed. Damage that appears on the tick after an already-classified
+crash is still recorded. The first-touch pre-impact speed/tilt/angular rules
+are unchanged.
+
+A live damage case used a temporary `1 km` drop save created with
+`create_initial_save` (observed `953.04 m`, save SHA-256
+`9d8e167ca7a2f45cc390fc424212221b2b8b5c95c4eb18e9c92d6befc53c6ff3`).
+Zero-action free fall reached the surface at `55.23 m/s`; the next tick showed
+part count `46 -> 9`, leg count `4 -> 3`, and main fuel `1700 -> 600 kg`.
+The episode reported `status=crash`, `damage_detected=true`,
+`damage_reason=part_loss` and `vessel_destroyed=false`. A scripted landing from
+fixed regression save `00` still reported `damage_detected=false`.
+
+Two lower-energy crash probes did not destroy parts: the base drop at
+`19.73 m/s` and a `300 m` drop at `29.07 m/s` both kept part count `46` and
+leg count `4`, so the detector correctly stayed false. This is a KSP
+craft/settings measurement, not evidence that the touchdown is structurally
+safe; the task still classifies those touchdown speeds as `crash`.
+
+The local asset manifest now records the craft source and loaded structure:
+
+- `Apollo lander.craft` SHA-256:
+  `8a362c2363853e168c671927cc7873846751d190b5bcbb66b39d8724b974e3f8`;
+- base save SHA-256 remains
+  `82d5e9305db9005daedc2916e9efa5dd387b56db16fcc2ef15fd3cc9cfb54088`;
+- loaded vessel part count `46`, dry mass `2798.500 kg`, wet mass `4858.5 kg`;
+- part-name fingerprint SHA-256:
+  `d8c2d16dba78246363444ee23c058f6d91de5c9a734bc1ed0a34e09679370749`,
+  computed from sorted part names joined by newline.
+
+The relationship between KSP's craft crash-damage settings and the task
+contract is not yet measured; these probes only record observed structural
+loss.
+
+## 2026-12-02 — Contact calibration, replay capture and wall-clock cost
+
+A low-altitude scripted episode was run with tick sampling and replay capture:
+
+```sh
+.venv/bin/python scripts/probe_task_episode.py --execute \
+  --base-save "Mun landing-apollo-low-20m-probe" \
+  --restore-save "Mun landing-apollo-candidate-140p5-100m-legs" \
+  --policy scripted --record-ticks \
+  --replay-dir reports/ksp-replay-low \
+  --output reports/ksp-contact-low.json
+.venv/bin/python scripts/analyze_contact.py reports/ksp-contact-low.json \
+  --output reports/ksp-contact-low-analysis.json
+.venv/bin/python scripts/probe_task_episode.py --execute --policy zero \
+  --record-ticks --replay-dir reports/ksp-replay-crash \
+  --output reports/ksp-contact-crash.json
+```
+
+The episode used `149` steps, `0.100 s` UT and five physics ticks per step,
+and reached `safe_landing` at `14.92 s`. The measured leg contact offset was
+`1.236–1.317 m` (mean `1.297 m`; near first touch `1.298–1.317 m`). The first
+grounded leg and `landed` situation appeared at `428.88 s`, while the first
+non-positive unclamped clearance appeared at `429.84 s`; grounded leg contact
+therefore led the clearance crossing by `57` ticks (`0.96 s`). The last
+airborne sample was `0.418 m/s`, tilt `0.083°`, angular speed
+`0.0039 rad/s`. There were two later recontacts, a peak rebound clearance of
+`0.071 m`, four grounded legs, and no part loss or broken legs.
+
+A zero-action crash from the Apollo base produced `336` tick samples. Its
+contact offset ranged `1.141–1.317 m` (mean `1.303 m`); first clearance
+crossing was `-0.021 m` at `19.76 m/s`, with grounded leg after `2` ticks
+(`0.04 s`) and `landed` after `3` ticks (`0.06 s`). Part count stayed `46`.
+
+The same two episodes produced local raw replay archives:
+
+| Episode | Transitions | Observations | Replay SHA-256 | Trace |
+| --- | ---: | ---: | --- | --- |
+| low-altitude scripted safe | 149 | 150 | `1247c446459122b599e0036659fe06b84eb2e390f24bc4c55b951fd354dcba6f` | `reports/ksp-replay-low/trace.jsonl` |
+| base zero-action crash | 56 | 57 | `18d5ee7d176effe49cc6ba58c1a1061053961d54f97b37f46b59e0722b2d5f01` | `reports/ksp-replay-crash/trace.jsonl` |
+
+Both archives use `source=ksp`, `split=adapter_calibration`, `dt` measured
+per transition, and `reward_defined=false`; the NPZ reward is finite zero and
+is not a training reward. `Replay.load` accepted both archives.
+
+Wall-clock cost from the safe episode: `env.step` mean `0.141 s` per
+`0.1 s` task step (range `0.086–0.216 s`, total `20.998 s` for 149 steps).
+The reset took `12.67 s`. The crash episode measured `0.131 s` mean per step
+(total `7.330 s` for 56 steps) and `12.49 s` reset. A separate reset benchmark
+(`count=5`) measured:
+
+- base-save load: mean `12.468 s` (range `12.447–12.482 s`);
+- fixed regression save load: mean `12.337 s` (range `12.179–12.577 s`);
+- in-memory raw state apply: mean `6.515 s`;
+- in-memory corrected state apply: mean `26.046 s`.
+
+These are current-machine wall-clock measurements, not a real-time guarantee.
+The replay archives are adapter calibration records, not a training split. The
+reset benchmark command was:
+
+```sh
+.venv/bin/python scripts/benchmark_reset.py \
+  --config configs/mun_landing.toml \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
+  --bank-save "Mun landing-regression-140p5-33-00" \
+  --count 5 --output reports/ksp-wall-clock-reset.json
+```
+
+## 2026-12-01 — Apollo simulator/KSP parity probe
+
+`scripts/probe_parity.py` was run three times against the Apollo-like base
+`Mun landing-apollo-candidate-140p5-100m-legs` with
+`simulator/configs/apollo.json` and the `ksp_mun_test` adapter profile. Each
+case started from the observed KSP state, advanced one zero-action warm-up
+tick, then applied the same action to KSP and the simulator. The base was
+reloaded and left paused after every run.
+
+The probe is an adapter measurement, not a task landing or training result.
+The observed final-state differences over three runs were:
+
+| Case | Position error | Velocity error | Angular-velocity error | Dominant angular ratio |
+| --- | --- | --- | --- | --- |
+| RCS, one `0.1 s` interval | `1.3–17.9 mm` | `6.5–9.1 mm/s` | `2.0–10.9 mrad/s` | `0.45–0.90` |
+| RCS, `0.5 s` rollout | `8.6–21.4 mm` | `48.0–50.9 mm/s` | `3.6–7.3 mrad/s` | `0.98–1.07` |
+| Engine, one `0.1 s` interval | `3.8–15.4 mm` | `44.72–44.73 mm/s` | `1.43–1.46 mrad/s` | n/a |
+
+The RCS response onset varied from one to three physics ticks after the
+command; the single-interval ratio therefore has a large startup component and
+is not a stable actuator-gain estimate. The longer RCS rollout is the more
+useful comparison, but it still varied by roughly ±5% around the simulator
+response. A small task-frame cross-axis response was present in KSP and absent
+from the simulator.
+
+The main-engine interval was consistent across runs: KSP consumed
+`0.2838 kg` of main propellant while the simulator consumed `0.3547 kg`, a
+ratio of `0.800`, consistent with a one-physics-tick throttle delay. The KSP
+vertical-velocity change over the interval was `0.0393 m/s` versus
+`0.0840 m/s` in the simulator (`0.468` ratio), and the final fuel error was
+`0.0709 kg`. This is not an engine-thrust calibration result by itself; it
+shows that the current simulator has no equivalent command delay.
+
+The command used was:
+
+```sh
+.venv/bin/python scripts/probe_parity.py --execute \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
+  --output reports/apollo-parity.json
+```
+
+Before the unclamped-clearance fix, a separate `--case contact` run used the
+same base and zero throttle until both KSP and `LanderEnv` reported terminal
+contact. Three runs agreed on the outcome: both sides reported `crash` at
+terminal step `55` (one simulator run terminated at step `54`). KSP and
+simulator episode times differed by `0.091–0.191 s`, landing error by
+`19.3–21.7 mm`, and the first KSP event was sometimes captured after the
+impact: one run reported touchdown speed within `0.18 m/s` of the simulator
+(`19.79` vs `19.97 m/s`), while two runs recorded `3.14` and `3.03 m/s` with
+`preimpact_ut_s` after the impact. KSP also reported `contact=true` on crash
+while the simulator's crash touchdown leaves `contact=false`.
+
+This confirms contact outcome agreement for the tested crash, but not
+task-grade contact telemetry. The free-fall probe intentionally crashes the
+base craft and restores the base and pause state afterwards.
+
+### kRPC contact-interface check
+
+The installed kRPC 0.7.0 service is a direct pass-through, not a queue or a
+filtered observation stream:
+
+- `Vessel.Situation` returns `InternalVessel.situation` directly.
+- `Leg.IsGrounded` returns `ModuleWheelBase.isGrounded` directly.
+- `Flight.SurfaceAltitude` is read from the KSP flight state; `next_tick()`
+  returns the state at the fixed physics-tick boundary.
+- The current 0.7.0 client exposes leg `is_grounded` and `state`; it does not
+  expose `Leg.ContactPosition`, `Leg.Load` or `Leg.ImpactTolerance`. Even the
+  direct leg flag is a post-physics signal.
+
+A 0.02 s tick trace from the free-fall case makes the ordering explicit. The
+clearance is `Flight.surface_altitude - contact_clearance_offset`; the adapter's
+14-wide observation clamps it to zero.
+
+| UT | unclamped clearance | vertical speed | situation | grounded legs |
+| --- | --- | --- | --- | --- |
+| `411.58` | `+0.785 m` | `-19.698 m/s` | `sub_orbital` | `0` |
+| `411.60` | `+0.371 m` | `-19.730 m/s` | `sub_orbital` | `0` |
+| `411.62` | `-0.005 m` | `-19.762 m/s` | `sub_orbital` | `0` |
+| `411.64` | `-0.400 m` | `-19.789 m/s` | `sub_orbital` | `0` |
+| `411.66` | `-0.022 m` | `+3.179 m/s` | `landed` | `3` |
+
+The clearance crosses zero at `411.62`, while KSP reports `landed` and grounded
+legs only at `411.66`, after the collision has already reversed the vertical
+velocity. The correct touchdown speed in this run came from the last still
+airborne sample at `411.64`; when the KSP state update happens one tick later,
+the same event logic can instead use a post-impact sample. This is a KSP
+collision/state-update ordering limitation exposed through the interface, not
+a kRPC caching or serialization bug. The adapter also amplifies it by using
+`Vessel.situation` as the only contact source and by clamping clearance to zero
+before the event logic sees it.
+
+The contact detector now uses this unclamped crossing first and retains the
+last airborne sample; `Vessel.situation` and grounded legs are secondary
+confirmation. Four fresh `--case contact` runs after the change all reported
+`crash` on both sides, with terminal step `54` or `55` (step delta `0` or `1`),
+episode-time difference `0.032–0.132 s` and landing-error difference
+`18.8–19.3 mm`. The KSP touchdown speed was stable at `19.73–19.76 m/s` versus
+the simulator's `19.96–19.97 m/s` (`0.20–0.24 m/s` difference); the previous
+post-impact `3.0–3.1 m/s` events no longer appeared. The event now records the
+first negative clearance and the last positive sample before it.
+
+This removes the observed touchdown-speed instability for the free-fall case,
+but it is still a crash test, not a task-grade safe-landing or damage
+validation. The free-fall probe intentionally crashes the base craft and
+restores the base and pause state afterwards. A later low-speed scripted case
+showed grounded legs leading the clearance crossing; contact detection uses
+whichever signal leads.
+
+No KSP training or policy evaluation was run.
+
+## 2026-12-01 — KSP Gymnasium wrapper smoke test
+
+`KSPGymEnv` was exercised against the live `Mun landing 1` adapter save. Its
+`reset(options={"save_name": ...})` returned a float32 `(14,)` observation with
+`mode="named_save"`; a zero action returned a Gymnasium five-tuple with
+`reward=0.0`, `reward_defined=false`, and status `flying`. The game was restored
+to the Apollo-like base and left paused. This verifies wrapper mechanics, not a
+task landing or reward definition.
+
+## 2026-12-01 — Apollo simulator calibration configuration
+
+The final Apollo-like craft now has a checked-in simulator configuration,
+[`simulator/configs/apollo.json`](../simulator/configs/apollo.json). It records
+`4858.5 kg` wet mass, `3158.5 kg` dry mass including `360 kg` MonoPropellant,
+`1700 kg` main propellant, `60 kN` maximum thrust, `345 s` main-engine Isp,
+task-frame principal inertia `(3374.0, 3476.9, 2755.3) kg·m²`, `240 s` RCS Isp
+and RCS torques `(2673.2, 2118.5, 1381.7) N·m`. The torques are the measured
+Apollo angular accelerations times the task-frame inertia; the `1.4 m` RCS
+lever arm remains an engineering assumption.
+
+`SimConfig.load_default()`, `LanderEnv()`, `ScriptedController()` and the
+`mun-lander` CLI now load this file. A seed-7 scripted demo with the Apollo
+configuration landed safely and inside the 5 m target in `36.24 s`, with
+`0.739 m` first-touch error and `78.87 kg` total propellant. This is a
+source-simulator smoke test, not a KSP landing or policy-transfer result. The
+committed simulator acceptance summary remains the earlier pilot-configuration
+evidence until the Apollo acceptance run is completed.
+
 ## 2026-11-30 — Candidate action-axis calibration
 
 Both candidate bases were unpaused for reversible control probes, then restored

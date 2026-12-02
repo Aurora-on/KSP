@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from mun_lander import SimConfig
+from .sim_config import get_sim_config
 
 from .dataset import load_dataset
 from .interface import episode_features, interface_spec, to_internal_action, validate_interface_spec
@@ -79,7 +79,7 @@ def fit(settings, dataset_path, out, seed, device):
     torch.manual_seed(seed)
     model = WorldModel(**settings["model"]).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
-    spec = interface_spec(SimConfig(), ground_history=settings["model"].get("ground_history", False))
+    spec = interface_spec(get_sim_config(), ground_history=settings["model"].get("ground_history", False))
     frames = [episode_features(ep.obs, spec) for ep in replay.episodes]
     mean_features = sum(f[:, :16].sum(0, dtype=np.float64) for f in frames) / sum(map(len, frames))
     # Keep identical real transitions for both measurements, independent of training draws.

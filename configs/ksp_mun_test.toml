@@ -1,5 +1,6 @@
-# Adapter test profile for the local Mun orbit save. This is NOT the final
-# Mun landing task contract.
+# Historical adapter test profile for the local Mun orbit save. This is NOT
+# the final Mun landing task contract. The final craft is Apollo-like; this
+# profile follows its old two-stage test save until the task save is frozen.
 #
 # It exercises the live adapter against saves/Munar landing/Mun landing 1.sfs:
 # target-relative observation, one fixed control interval and named-save reset.

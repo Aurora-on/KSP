@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from mun_lander import SimConfig
+from .sim_config import get_sim_config
 
 from .collect import collect
 from .dataset import file_hash, load_dataset, save_dataset
@@ -37,7 +37,7 @@ def report_deterministic(args, settings, device, parser):
     model, saved = load_deterministic(args.checkpoint, device)
     if settings != saved["config"]:
         parser.error("deterministic report configuration differs from checkpoint")
-    rssm, baseline = load_world_model(args.rssm_checkpoint, device, SimConfig())
+    rssm, baseline = load_world_model(args.rssm_checkpoint, device, get_sim_config())
     replay, metadata = load_dataset(args.data)
     starts = {s["seed"] for s in metadata["manifest"]["starts"]}
     if args.training_diagnostic:
@@ -162,7 +162,7 @@ def main(argv=None):
             if args.rssm_checkpoint is not None or args.benchmark is not None:
                 parser.error("--rssm-checkpoint and --benchmark are only used for a deterministic comparison")
             from .wm_report import open_loop_report
-            model, checkpoint = load_world_model(args.checkpoint, device, SimConfig())
+            model, checkpoint = load_world_model(args.checkpoint, device, get_sim_config())
             defaults = dict(ground_history=False, event_weight=1., free_nats=1.,
                             dynamics_scale=1., representation_scale=.1)
             if (defaults | settings["model"]) != (defaults | checkpoint["config"]["model"]):

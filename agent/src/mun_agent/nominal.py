@@ -4,7 +4,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
-from mun_lander import SimConfig
+from .sim_config import get_sim_config
 from mun_lander.evaluation import SPLIT_IDS, evaluate, generate_initial_states, validate_manifest
 
 from .policy_rollouts import collect_from_manifest, compare_returns, policy_trajectories, write_manifest_once
@@ -28,11 +28,11 @@ def _check_manifest(manifest, split):
     validate_manifest(manifest)
     if split not in ("validation", "test") or manifest["split"] != split or "diagnostic" in manifest:
         raise ValueError("expected a nominal validation or test manifest with the requested split")
-    config = SimConfig()
+    config = get_sim_config()
     # The simulator serializes dataclass tuples as lists.
     if (manifest["initial_config"] != json.loads(json.dumps(asdict(config.initial)))
             or manifest["fuel_capacity"] != config.vehicle.fuel_capacity):
-        raise ValueError("manifest initial distribution differs from nominal SimConfig")
+        raise ValueError("manifest initial distribution differs from active simulator config")
     for index, start in enumerate(manifest["starts"]):
         seed = manifest["seed"] * 10_000_000 + SPLIT_IDS[split] * 1_000_000 + index
         if start["seed"] != seed or start["id"] != f"{split}-{manifest['seed']}-{index:06d}":
@@ -49,7 +49,7 @@ def prepare_manifest(path, split, *, seed=2026, episodes=100):
     """Publish once. The saved manifest's checksum travels with it across platforms."""
     if split not in ("test", "validation"):
         raise ValueError("an evaluation manifest needs the validation or test split")
-    write_manifest_once(path, lambda: generate_initial_states(SimConfig(), episodes, seed, split))
+    write_manifest_once(path, lambda: generate_initial_states(get_sim_config(), episodes, seed, split))
     manifest = load_manifest(path, split)
     if manifest["seed"] != seed or len(manifest["starts"]) != episodes:
         raise ValueError("existing nominal manifest has a different seed or size")
@@ -57,7 +57,7 @@ def prepare_manifest(path, split, *, seed=2026, episodes=100):
 
 
 def collect_policy(policy, *, seed, episodes, noise_std=.1):
-    manifest = generate_initial_states(SimConfig(), episodes, seed, "train")
+    manifest = generate_initial_states(get_sim_config(), episodes, seed, "train")
     return collect_from_manifest(policy, manifest, noise_std=noise_std)
 
 
@@ -77,7 +77,7 @@ def _touchdown_summary(episodes):
 
 def evaluate_nominal(policy, manifest):
     _check_manifest(manifest, manifest["split"])
-    result = evaluate(SimConfig(), manifest, policy)
+    result = evaluate(get_sim_config(), manifest, policy)
     episodes = result["episodes"]
     result.update(_touchdown_summary(episodes))
     result.update(mean_return=float(np.mean([ep["return"] for ep in episodes])),

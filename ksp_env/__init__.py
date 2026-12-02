@@ -35,6 +35,15 @@ from .initial_states import (
     sample_initial_state,
 )
 
+def __getattr__(name):
+    # Keep the base adapter importable in the minimal diagnostic environment.
+    if name == "KSPGymEnv":
+        from .gym_env import KSPGymEnv
+
+        return KSPGymEnv
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __all__ = [
     "OBSERVATION_VECTOR_FIELDS",
     "Action",
@@ -45,6 +54,7 @@ __all__ = [
     "KSPConnectionError",
     "KSPEnv",
     "KSPEnvError",
+    "KSPGymEnv",
     "InitialState",
     "InitialStateCheck",
     "InitialStateEnvelope",

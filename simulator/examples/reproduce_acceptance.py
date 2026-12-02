@@ -16,6 +16,9 @@ from mun_lander.evaluation import (
 
 def main():
     output = Path("artifacts")
+    # Historical pilot acceptance data.  The final task default is
+    # SimConfig.load_default() (Apollo-like); rerun acceptance before replacing
+    # the committed validation summary.
     config = SimConfig()
     test_starts = generate_initial_states(config, 100, 2026, "test")
     _write_json(output / "test_starts.json", test_starts)

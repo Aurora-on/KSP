@@ -5,7 +5,9 @@ from collections import Counter
 from numbers import Real
 
 import numpy as np
-from mun_lander import LanderEnv, SimConfig
+from mun_lander import LanderEnv
+
+from .sim_config import get_sim_config
 from mun_lander.controller import ScriptedController
 from mun_lander.evaluation import generate_initial_states, validate_manifest
 
@@ -110,7 +112,7 @@ def collect(*, seed: int, episodes: int, noise_levels: tuple[float, ...],
                                or not math.isfinite(std) or std < 0 for std in noise_levels):
         raise ValueError("noise_levels must contain finite nonnegative standard deviations")
 
-    config = SimConfig()
+    config = get_sim_config()
     if manifest is None:
         manifest = generate_initial_states(config, episodes, seed, split="train")
     validate_manifest(manifest)

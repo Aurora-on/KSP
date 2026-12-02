@@ -80,3 +80,66 @@ Requested-versus-observed residuals and reset timing are recorded. If the
 observed state remains outside the envelope after limited best-effort attempts,
 the reset is an infrastructure failure. Named snapshot banks remain available
 for stable fixed starts, but they are not bit-exact either.
+
+## Final craft selection (2026-12-01)
+
+The project lead selected the Apollo-like lander as the final task craft. This
+supersedes the 2026-11-25 selection of the two-stage lander for task
+integration. The Apollo-like base remains
+`Mun landing-apollo-candidate-140p5-100m-legs` with vessel name
+`阿卡佩罗-登录器`; the two-stage base remains archived as a calibration
+candidate and is not the task craft. Mass, inertia, engine, RCS and contact
+parameters for Apollo-like still require final measurement and configuration.
+
+## KSP task profile and reset pilot (2026-12-01)
+
+The project lead approved the first KSP task-profile freeze:
+
+- Task base save: `Mun landing-apollo-candidate-140p5-100m-legs` (Apollo-like
+  lander `阿卡佩罗-登录器`).
+- `[action].rcs_semantics = "normalized_input"`.
+- Reset uses both paths: runtime `Debug` states for the training distribution
+  and a fixed snapshot bank for repeatable evaluation. The observed state is
+  always authoritative; exact requested-state reproduction is not required.
+- The initial runtime pilot uses seed `33`, five states, and the declared
+  initial-state envelope. The fixed bank has not yet been generated.
+
+The pilot accepted all five observed states after two or three best-effort
+attempts each. This is a pilot gate, not the final bank acceptance: the full
+seed/count/split decision and fixed-bank generation remain open, and the
+readiness flags stay `false`.
+
+The task profile no longer carries `save_name = "TBD"` or
+`rcs_semantics = "TBD"`. The remaining unresolved task values and acceptance
+margins are still recorded in [`configs/mun_landing.toml`](../configs/mun_landing.toml)
+and [`task-spec.md`](task-spec.md).
+
+## KSP touchdown safety uses the pre-impact sample (2026-12-01)
+
+The project lead decided that the touchdown speed, tilt and angular-speed
+limits apply to the first pre-impact sample. KSP's post-contact collision and
+suspension transients are not training targets and do not reclassify that
+touchdown. Later recontacts are recorded in `last_touchdown` and increment
+`touchdown_count`, but the first `touchdown` event remains the safety event;
+the 5 s stable window still requires continuous contact and resets on liftoff.
+
+This resolved the observed false crash where a low-speed first touch
+(`0.419 m/s`, tilt `0.060°`, angular speed `0.0079 rad/s`) was followed by a
+post-contact angular sample above `0.2 rad/s`. With the pre-impact rule, scripted
+runs from the Apollo base and a fixed low-altitude snapshot both reached
+`safe_landing`. Damage and part-survival telemetry are recorded separately; see
+the next section.
+
+## No numeric part-damage threshold (2026-12-02)
+
+The project lead decided that part survival is a presence check, not a separate
+numeric damage threshold. The simulator does not model part damage; within the
+frozen speed/tilt/angular limits, part damage is not expected. KSP continues to
+record part count, leg count, broken legs, `damage_detected` and
+`damage_reason` as integrity telemetry, and any observed structural loss still
+makes the landing unsafe. If damage appears under motion values that already
+satisfy the touchdown limits, it is treated as a KSP/simulator model
+discrepancy to investigate rather than a threshold to tune.
+
+No part-specific impact tolerance, leg damage threshold or KSP-only damage
+acceptance value will be frozen as part of the task contract.

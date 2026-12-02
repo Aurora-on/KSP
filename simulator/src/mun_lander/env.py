@@ -17,7 +17,7 @@ class LanderEnv(gym.Env):
     metadata = {"render_modes": ["ansi", "rgb_array"], "render_fps": 10}
 
     def __init__(self, config=None, render_mode=None):
-        self.config = config if config is not None else SimConfig()
+        self.config = config if config is not None else SimConfig.load_default()
         if not isinstance(self.config, SimConfig):
             raise TypeError("config must be a SimConfig")
         if render_mode not in (None, *self.metadata["render_modes"]):

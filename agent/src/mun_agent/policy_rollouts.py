@@ -7,7 +7,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
-from mun_lander import LanderEnv, SimConfig
+from mun_lander import LanderEnv
+
+from .sim_config import get_sim_config
 from mun_lander.evaluation import rollout
 
 from .collect import _collect_episode
@@ -58,7 +60,7 @@ def collect_from_manifest(policy, manifest, *, noise_std=.1, action_transform=No
     seed, episodes = manifest["seed"], len(manifest["starts"])
     if manifest["split"] != "train":
         raise ValueError("online collection requires training starts")
-    env = LanderEnv(SimConfig())
+    env = LanderEnv(get_sim_config())
     collected, rows = [], []
     try:
         for start in manifest["starts"]:
@@ -79,7 +81,7 @@ def collect_from_manifest(policy, manifest, *, noise_std=.1, action_transform=No
 
 
 def policy_trajectories(policy, manifest):
-    config = SimConfig()
+    config = get_sim_config()
     for entry in manifest["starts"]:
         yield rollout(config, entry["initial_state"], entry["seed"], policy, record=True)
 

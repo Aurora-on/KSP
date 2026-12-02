@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from mun_lander import SimConfig
+from .sim_config import get_sim_config
 
 from .dataset import load_dataset
 from .deterministic import DeterministicModel
@@ -133,7 +133,7 @@ def fit_deterministic(train_path, dev_path, out, config, seed=31, device="cpu"):
         torch.set_num_threads(config["cpu_threads"])
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    spec = deterministic_spec(SimConfig())
+    spec = deterministic_spec(get_sim_config())
     train_replay, train_record = load_dataset(train_path)
     dev_replay, dev_record = load_dataset(dev_path)
     if set(train_record["reset_seeds"]) & set(dev_record["reset_seeds"]):
