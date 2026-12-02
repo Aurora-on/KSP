@@ -2,6 +2,135 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-02 — Apollo S3 policy and clone handoff
+
+The two CPU inference exports come from the seed-33 S3 policy at round 16 and its behavior clone before online training. On replay, the exports exactly reproduced their source actions on 1,213 and 1,330 frames respectively. Each passed a two-transition Fake kRPC transport check with zero infrastructure errors. The archive includes the fixed simulator validation and test manifests, each with 100 starts. Its 183,903 bytes have SHA-256 `4c3e450e63c914c83b52b811ce77f2f92e21602fc80a8edb6c7aedfeba3d3b35`. A learned-policy flight in KSP remains pending. [Apollo S3 policy and clone](https://github.com/Aurora-on/KSP/releases/tag/apollo-s3-pure-20261202-v1)
+
+## 2026-12-02 — Apollo S3 first-touch training cost
+
+The compared runs shared the six-degree-of-freedom Apollo simulator, source dataset, pretrained world model, corresponding per-seed clone initialization and 24-round training budget. The cost per metre of horizontal error at the first imagined touchdown varied between runs. Evaluation used the original simulator reward and 5 m target radius.
+
+Training coefficients of 0, 1, 2 and 10 points/m were compared across seeds 31, 32 and 33. An additional 3-point trial used seed 32. All numbers in the following table are round-24 means on the common 100-start validation set, with the range taken over training seeds. The 0-point control includes three crashes at seed 33. Fuel and raw return include every episode.
+
+| Imagined first-touch cost | Seeds | Safe inside 5 m / 100 | Propellant (kg) | Mean miss (m) | Original return |
+|---|---:|---:|---:|---:|---:|
+| 0 points/m | 3 | 46–57 | 51.50–53.33 | 4.63–5.93 | 83.56–89.48 |
+| 1 point/m | 3 | 88–89 | 60.78–61.55 | 2.49–2.87 | 88.70–88.79 |
+| 2 points/m | 3 | 100 | 75.04–77.16 | 1.61–1.70 | 87.09–87.26 |
+| 3 points/m | 1 | 100 | 85.91 | 1.61 | 86.12 |
+| 10 points/m | 3 | 100 | 108.46–141.81 | 1.33–1.98 | 79.53–83.39 |
+
+The [2-point training recipe](../agent/configs/s3_apollo_2_per_m.json) reached 100/100 safe landings inside 5 m at round 24 for seeds 31, 32 and 33. The lowest safe-in-target counts across their scheduled online validations were 97, 99 and 98 respectively. The validation order (safety, safe in target, original return, then round) selected seed 33 at round 16. It passed the original S3 qualification. All four entries below use the fixed simulator manifests and the same seed-33 initialization.
+
+| Split and policy | Safe / 100 | Safe inside 5 m / 100 | Mean first-touch error (m) | Mean first-touch speed (m/s) | Propellant (kg) | Original return |
+|---|---:|---:|---:|---:|---:|---:|
+| Validation, S3 round 16 | 100 | 100 | 1.441 | 0.826 | 71.838 | 87.579 |
+| Validation, behavior clone | 100 | 98 | 1.476 | 0.607 | 80.612 | 86.463 |
+| Test, S3 round 16 | 100 | 100 | 1.470 | 0.822 | 71.923 | 87.647 |
+| Test, behavior clone | 100 | 100 | 1.525 | 0.605 | 80.682 | 86.537 |
+
+The same S3 policy was frozen before a separate 300-start simulator test (root 2028, manifest SHA-256 `52d97ce398d77e98c5cadd7505cb632b5f50337a8a80e8cc4fdef1b4081d7cac`). It landed safely inside the target on all 300 starts. Mean first-touch error was 1.429 m, first-touch speed was 0.822 m/s, total propellant use was 72.297 kg, and original return was 87.541.
+
+Two single-seed controls addressed different explanations for the excessive fuel use. In the first, imagined paths still airborne at the end of the 6.4 s window incurred their remaining horizontal distance cost there. At seed 32, round 24, 100/100 landed safely, 98/100 landed safely in target, mean fuel was 115.34 kg, and raw mean return was 82.355. On those same starts the original 10-point recipe achieved 100/100 safe in target using 110.05 kg with a return of 83.387. Across the same 100 near-ground branch states, the apparent return advantage of the late policy fell from about 14 points to 0.83–1.19 when charged at the window boundary. All 100 complete validation flights nevertheless lasted longer and used more propellant than the 10-point control. A terminal cost is a standard way to represent value beyond a finite trajectory window. Here the distance-only approximation was tested empirically. [MIT Underactuated Robotics, trajectory optimization](https://underactuated.mit.edu/trajopt.html)
+
+The second control used the 10-point cost only beyond 2.5 m, with no endpoint cost. Seed 32 landed safely inside 5 m on every scheduled validation. At round 24 its mean miss was 1.286 m and fuel use was 80.683 kg, 29.371 kg below the original 10-point control. Raw return was 86.694 versus 86.755 for the clone. The validation-selected round 2 beat its clone by 0.000067 points. Both controls were screened on one seed.
+
+## 2026-12-02 — Late-training fuel consumption under the Apollo first-touch cost
+
+Paired simulator replays compared rounds 1 and 24 of the 10-point-per-metre recipe on the same 100 validation starts per seed. Every later policy took longer to reach first contact and used more main propellant on all 100 starts. The mean main-fuel increases for seeds 31, 32 and 33 were 28.33, 29.18 and 58.05 kg, while mean RCS use fell by about 0.08–0.09 kg. Mean first-touch distance changed by +0.259, −0.269 and +0.053 m. Scoring complete episodes with the fivefold horizontal process cost and 10-point-per-metre first-touch cost gave round-24 minus round-1 mean undiscounted score differences of −6.38, −0.34 and −8.42 points.
+
+For seed 32, total propellant rose from 80.96 to 110.05 kg. The airborne portion below 10 m took 10.59 s at round 1 and 20.42 s at round 24. Mean throttle there fell from 13.87% to 13.36%, close to the approximately 13% level-flight hover setting. Main fuel in this phase rose from 26.04 to 48.38 kg, accounting for 76.6% of the whole-episode main-fuel increase. The extra airborne weight-support impulse, divided by the engine's exhaust velocity, was equivalent to 27.31 kg of fuel. The measured airborne main-fuel increase was 27.82 kg. Phase boundaries at 10 m were interpolated within a control interval. First-touch times came from simulator contact events.
+
+For a matched near-ground comparison, the simulator restored states from each of the 100 seed-32 round-1 trajectories about five seconds before first contact (mean height 3.35 m). From identical states, rounds 1 and 24 touched down in 4.95 and 11.89 s on average. The 6.4 s imagination window contained first contact on 100/100 and 0/100 branches respectively. Applying the training reward to the actual simulator transitions gave mean 6.4 s discounted returns of −15.76 and −2.11. With the same discount and starting states, continuing to stable landing reversed their ordering (57.84 and 47.61). Each frozen round-1 and round-24 world model also predicted all 100 early-policy contacts and zero late-policy contacts inside the window. At a lower comparison height of 0.53 m, both physical policies made contact within the window on all starts. These interventions identify a short-window incentive in the sampled approach states. No training run varied window length to measure its share of the final fuel increase.
+
+A local gradient check held fixed the initial cloned actor, first-round world model and 1,536 freshly sampled replay origins (12 batches sampled with the training proportions). In all 12 batches, enabling the 10-point cost flipped the return derivative with respect to a uniform pre-tanh throttle bias from negative to positive. The mean derivative changed from −0.315 to +1.242 reward points per unit of bias. This measures the local update incentive along one direction and does not reconstruct the historical optimizer steps.
+
+## 2026-12-02 — Three-seed Apollo training with a 10-point first-touch cost per metre
+
+Seeds 31, 32 and 33 each completed all 24 online rounds, 720 actor updates and 960 world-model updates. The shared initial S1 weights, prefill replay, validation starts and per-seed cloned actor weights matched the previous study. The sole recipe change was the first-touch cost. Its magnitude is calculated in the actor's imagined training trajectory. The following metrics use the simulator's ordinary evaluation.
+
+| Seed | Round-24 safe within 5 m, old → new (out of 100) | Lowest new safe within 5 m over scheduled online validations | New round-24 mean first-contact error (m) | New round-24 mean total propellant (kg) |
+| --- | ---: | ---: | ---: | ---: |
+| 31 | 48 → 100 | 99 | 1.98 | 108.46 |
+| 32 | 57 → 100 | 100 | 1.33 | 110.05 |
+| 33 | 46 → 100 | 99 | 1.78 | 141.81 |
+
+Each seed scored 100/100 safe at every scheduled online validation. In addition to the original fixed test, a second 100-start simulator test bank (root seed 2027, SHA-256 `d117d4edd032200e3391fa5f1d60c591ecafb273c7375eeeb72fb2b3f5d4f90b`) was frozen before the new policy was selected. At seed 32, round 24, the old and new policies scored 63 and 100 safe in-target on this second bank. Both landed safely 100 times. Mean landing error fell from 4.43 to 1.40 m, first-contact speed from 1.575 to 0.202 m/s, and mean propellant increased from 53.61 to 110.40 kg. Mean simulator return fell from 89.409 to 83.371.
+
+The prescribed validation ranking selected the new seed-32 round-1 policy. On the second bank it landed safely inside 5 m on 100/100 starts, compared with 98/100 for the old selected seed-32 round-2 policy. Mean landing error was 1.42 versus 2.02 m and mean propellant was 81.38 versus 73.27 kg. The behavior clone and scripted controller each achieved 100/100 safe in-target on this bank (mean errors 1.72 and 1.30 m). All results in this study are from the Apollo simulator.
+
+On the original fixed 100-start test, the new selected policy landed safely 100 times, 99 within 5 m. Its mean first-contact error was 1.437 m, speed 0.574 m/s and propellant 80.978 kg. The corresponding clone achieved 100 safe and 99 in-target, with 1.653 m error, 0.642 m/s and 77.915 kg. The safety and in-target test goal passed. The existing S3 qualification failed because the new policy's mean raw return was below its clone on both validation (86.454 vs 86.755) and test (86.581 vs 86.880).
+
+Adding one 20 ms throttle delay to the fixed test preserved the safety and in-target counts for all three per-seed validation selections and their clones. The selected seed-32 online and cloned inference exports reproduced the 100 validation first actions and each passed a two-transition Fake kRPC replay check. The online export SHA-256 is `0bf6ee860b83fa225b41bc2d9a47c794cf92cb64aa15bb64496cd72ffd77b97b`. These weights have not been flown in KSP.
+
+## 2026-12-02 — Apollo first-touch distance shaping
+
+The [Apollo training recipe](../agent/configs/s3_apollo.json) adds a one-time cost of 10 reward points per metre from the target centre at the first predicted touchdown. A short CPU run completed one online round with two actor updates and two model updates. Its mean discounted, survival-weighted first-touch cost was 38.17 points per imagined start. The exported policy crashed in both smoke-test episodes. Their returns (−108.439963 and −106.627618) matched the sums of rewards from independent simulator rollouts. The smoke test verifies the training and evaluation paths. Results from the subsequent complete training run appear above.
+
+On the previously recorded 100 paired seed-32 validation starts, recomputing undiscounted physical trajectory returns with the fivefold path cost and new first-touch cost gave means of 53.28 and 31.00 for rounds 2 and 24. The calculation ranked round 2 above round 24 on 87/100 starts. These scores describe the previously trained policies. Their raw simulator returns remain 87.31 and 89.44. [Apollo training and evaluation commands](../agent/README.md)
+
+The frozen shared S1 model replayed recorded actions from the first 20 validation starts for each of these two policies. The training cost function identified contact in all 40 flights from each of three window origins, approximately 1, 3.2 and 5 s before actual first contact. Its predicted distance to the target centre had mean absolute errors of 0.013, 0.129 and 0.306 m respectively, measured against the simulator's first-contact position. All 40 initial high-altitude windows remained airborne. These results cover fixed historical actions in the Apollo simulator.
+
+## 2026-12-02 — Apollo landing accuracy across training rounds
+
+The following retrospective diagnostics use seed 32 and the frozen 100-start simulator validation bank. The original held-out test and checkpoint selection are recorded separately below. Replaying the scripted controller, behavior clone, round 2 and round 24 reproduced the recorded first-contact metrics, total propellant and episode returns within 1e-6 for all 400 flights.
+
+| Policy | Safe within 5 m / 100 | Mean first-contact time (s) | Mean first-contact error (m) | Mean first-contact speed (m/s) | Mean raw episode return |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Round 2 | 98 | 26.70 | 2.16 | 0.77 | 87.313 |
+| Round 24 | 57 | 19.27 | 4.63 | 1.57 | 89.437 |
+
+Both policies landed safely on all 100 starts. Round 24 raised raw return on every start, including all 41 that moved from inside to outside the target. It saved 19.61 kg of main-engine propellant per episode on average, worth 1.96 of the 2.12 additional reward points. The unweighted horizontal distance integral over the complete episode fell from 310.52 to 303.35 m·s. Re-scoring these physical trajectories with the fivefold training distance cost gave mean undiscounted returns of 74.892 and 77.303, with an increase on all 100 starts. The actual actor uses discounted 64-step world-model rollouts. Its terminal critic term was disabled for this run.
+
+Crossing the throttle and attitude-control outputs of the two fixed policies on identical observations isolated the contributions of the two actuator groups. Early throttle with late RCS achieved 99/100 safe in-target (mean error 1.73 m, first-contact time 27.04 s). Late throttle with early RCS achieved 47/100 (5.58 m, 19.16 s). All 200 hybrids landed safely. In a separate single-switch test, using round 2 above 20 m then round 24 achieved 79/100, and the reverse achieved 90/100. Every switch happened at the first decision at or below 20 m. These validation interventions localize the change in flight behavior for seed 32. They do not estimate separate causal effects of the world model and reward during training.
+
+## 2026-12-01 — Calibrated Apollo policy selection and fixed simulator test
+
+Three seeds shared the same S1 initialization and each completed a behavior-cloning warm start and 24 online imagination rounds. The independent S1 assessment appears below. Selection used the 100 validation starts and ranked safety, safe landings inside 5 m, mean simulator return and round in that order. The selected online rounds for seeds 31, 32 and 33 were 1, 2 and 2. They scored 96, 98 and 97 safe landings inside 5 m on validation. At round 24 the counts fell to 48, 57 and 46, with 100, 100 and 97 safe landings respectively. Seed 32 round 2 was selected before opening the test split.
+
+| Fixed simulator test, 100 common starts | Safe | Safe within 5 m | Mean landing error (m) | Mean propellant (kg) | Mean first-contact speed (m/s) | Mean simulator return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Scripted controller | 100 | 100 | 1.285 | 76.823 | 0.657 | 86.756 |
+| Seed 32 behavior clone | 100 | 99 | 1.653 | 77.915 | 0.642 | 86.880 |
+| Seed 32 round 2 online policy | 100 | 99 | 1.927 | 72.919 | 0.767 | 87.431 |
+
+The fixed test used manifest `49b5b8a90e38eb6895d02a2581f0b8132c6b1b851879a82b511acc5ad0645ba4`. With immediate throttle the clone and selected online policy respectively had 95 and 93 safe in-target landings for seed 31, 99 and 99 for seed 32, and 100 and 100 for seed 33. Repeating the same starts with a 20 ms throttle delay gave the same counts for each of the six policies. All six scored 100/100 safe under both conditions. The delay changed mean simulator return by −0.00406 to −0.00265 across policies.
+
+Both selected seed-32 inference exports reproduced the original policy's actions on all 100 validation first frames. Each passed a separate Fake kRPC game-entry and replay check with two recorded decisions, an injected impact and zero infrastructure errors. The online export SHA-256 was `ba677f0148ada2233938b4608c0afb5d0413e5658a9ecd69456994f28f50dc01` and the clone digest was `07ffb6847948e5c41781796549a751bbf73ca035bf90de7a81169f2dbdb3c41c`. Actual KSP performance of these weights is unmeasured. [Study and replay commands](../agent/README.md#在-apollo-上从训练到游戏运行)
+
+## 2026-12-01 — Frozen Apollo world-model evaluation
+
+The simulator generated 200 training, 50 development, 50 held-out and 400 policy-prefill episodes. Only the development split selected the S1 checkpoint (update 15,000 of 22,500, seed 31). The 50 held-out episodes contained 12 safe landings, 30 crashes, seven timeouts and one boundary exit. The held-out data and selected weights have SHA-256 digests recorded in the evaluation output. The shared policy validation and test starts use separate seed namespaces.
+
+| Original S1 gate | Apollo held-out result |
+| --- | --- |
+| W1 all-altitude motion | Failed. One- and five-step horizons passed. At 15 steps, position was 0.349 m, velocity 0.463 m/s and tilt 1.069° against limits 0.5 m, 0.2 m/s and 1°. At 32 steps, velocity was 0.908 m/s against 0.833 m/s. |
+| W2 near-ground motion | Passed. At 15 steps, mean velocity error was 0.079 m/s and tilt error was 0.232° for endpoints below 10 m. The other 9,112 endpoints averaged 0.818 m/s velocity error. |
+| W4 terminal-event probability | Passed on 48/50 episodes (29/30 crashes, 11/12 safe landings, 7/7 timeouts and 1/1 boundary exit). |
+| W5 terminal-window return | Passed on 46/50 episodes. |
+
+The Apollo model failed the combined S1 criterion. The separately requested policy runs use this same frozen starting model for all three seeds. [Held-out evaluation entry point](../agent/scripts/evaluate_apollo.py)
+
+## 2026-12-01 — Four-arm frozen-replay rehearsal
+
+Each of seeds 31, 32 and 33 ran all four pretraining × imagination combinations on one frozen Mock collection (freeze SHA-256 `077cc2905809c58b27093e25b539b3ae8d6215be6373aeacbfef411f971b44da`). All arms had the same 1,378 usable target transitions. The counter charged 1,379, including the step from an intentionally interrupted attempt. Each arm ran eight target actor, value and world-model updates. Only C and D received the 1,353 source transitions and 16 updates each for pretraining the actor and world model. B and D used 2,048 imagined transitions per run. Every arm reported zero real KSP interactions.
+
+None reached 80% validation safety at these rehearsal budgets. Each selected checkpoint had 0/3 safe landings on its fixed Mock test panel. Reloading the twelve checkpoints reproduced all 36 test outcomes and interaction counts. The Mock delay was one 100 ms control interval. The separate Apollo policy study models a 20 ms physics tick. [Rehearsal commands, optimizer paths and budgets](../agent/docs/OFFLINE_COMPARISON.md)
+
+## 2026-12-01 — Apollo scripted baseline on 100 fixed simulator starts
+
+The scripted controller landed safely inside 5 m on all 100 fixed test starts (seed 2026, manifest `49b5b8a90e38eb6895d02a2581f0b8132c6b1b851879a82b511acc5ad0645ba4`). First-touch speed averaged 0.657 m/s and reached 0.837 m/s at its maximum. Mean landing error was 1.285 m. The mean main and RCS consumption was 75.309 and 1.514 kg. On 10 starts, zero control produced 10 crashes and random control produced eight crashes and two boundary exits. The scripted controller also landed safely in target on 90/90 independent engineering sweep episodes. [Reproduce the baseline and see the sweep scope](../simulator/docs/VALIDATION.md)
+
+## 2026-12-01 — Replay of the recorded Apollo contact crossing
+
+The integrated episode runner was exercised offline on the five published KSP tick observations listed below. The recorder and dataset reader marked first contact at UT 411.62 s and used the last airborne sample at UT 411.60 s (speed 19.730 m/s). At the crossing, KSP still reported sub-orbital flight and no grounded legs. The recording retained the crash reward, terminal flag and the change in contact. This regression replays the measured crossing through a fake transport. It verifies the event and recording paths. The five live scripted landings were recorded by the adapter group on its own branch. [Runner regression](../tests/test_run_ksp_episode.py)
+
+## 2026-12-01 — Apollo training and deployment smoke run
+
+`python agent/scripts/train_apollo.py --smoke --seed 31 --device cpu --out agent/runs/apollo-aligned-smoke` used the Apollo calibration for six source training episodes, three development episodes and eight policy-prefill episodes. The run made 16 initial model updates, 256 cloning updates and one online round (two model and two actor updates). The exported round-one policy SHA-256 was `bae8eecc64d6cb1aa53ce509602d043aa2f8949c3c2245742bb47af8c15e8ccd`. Both simulator validation episodes crashed. A separate delayed-throttle MockKSPBackend evaluation of the same two starts and policy also recorded two crashes.
+
+The Fake kRPC check ran this exact checkpoint through the Apollo game-command entry point. Five 20 ms physics ticks formed its first decision interval. An injected impact ended the second after 40 ms. Loading the recorded replay preserved both policy actions to an absolute tolerance of 1e-6. The capture carries `backend_source=fake_krpc`. On this Mac the game and kRPC plug-in were present, but the selected Apollo save was absent and both configured ports refused connections. A learned-policy landing in the actual game is pending. [Reproduction and live entry point](../agent/README.md#在-apollo-上从训练到游戏运行)
+
 ## 2026-12-01 — KSP task profile smoke and reset pilot
 
 The nominal task profile now uses
@@ -532,6 +661,20 @@ the sampled desired velocity afterward produced `-7.09 m/s`, consistent with
 the residual adding to the request. Zero-first ordering alone therefore did
 not fix the reset. The game restored `gravity_multiplier = 1.0`, reloaded the
 base and left it paused. `reset_step_validated` remains `false`.
+
+## 2026-11-26 — Simulator-to-simulator adaptation
+
+The frozen S3 seed-33 round-22 policy reproduced 36 safe and 27 safe in-target landings on the 100 P1 validation starts, with mean return −36.3491. P1 used four times the nominal inertia. P2 used an inertia multiplier of 0.75/0.07. For each domain the same frozen policy with action noise collected 30 training and 50 separate held-out episodes.
+
+On P1, the unadapted world model missed all four S1 gates. The primary 1,000-update fit passed W4 (50/50 terminal events) and W5 (45/50 terminal-window returns). It missed W1 and W2. The 3,000-update fallback gave 1.018° mean absolute tilt error at 15 steps and 0.217 m/s velocity error near the ground, above the 1° and 0.2 m/s limits. It missed five crashes (45/50 events) and met the return tolerance in 42/50 episodes. Its first 20 held-out episodes passed W1, W2 and W5, while the full 50 passed none. P2 passed none under either recipe. The A1 stop rule ended formal evaluation before online policy adaptation, the frozen-model control, the P2 online stress test or the source-domain safety-margin experiment. [Methods, gate tables and interaction counts](../agent/docs/ADAPTATION.md)
+
+On 2026-11-26, before A2 training, the team retained the original A1 scores and designated A1 as a diagnostic. The P1 primary fit identified all 50 terminal events, including 32/32 crashes. The fallback missed five crashes. The team therefore selected the primary world-model learning rate (0.0001) and source-data fraction (0.5) for A2. G-A2 still requires all three seeds’ checkpoints selected on 20 validation starts to land safely on at least 80 of the 100 full validation starts. The single actor fallback and matched frozen-world-model control remain in the protocol. The P2 online stress test and source safety-margin experiment require a G-A2 pass. [Pre-run decision and evaluation rules](../agent/docs/ADAPTATION.md#2026-11-26-的-a2-运行前决议)
+
+The P1 primary actor recipe reached 72, 91 and 69 safe landings on full validation for seeds 31, 32 and 33. The single actor fallback passed G-A2 at 86, 81 and 83/100. Its locked checkpoints reached 83, 81 and 80/100 on the fixed test. The matched frozen-world-model control scored 81, 83 and 75/100 on validation and 80, 82 and 73/100 on test. The 20-start selector matched the full ranking in two of three fallback runs. Both choices for seed 33 scored 83/100 safe. Each attempt used 150 target training episodes and 120 cheap evaluation episodes per seed. [P1 learning curves, selections and budgets](../agent/docs/ADAPTATION.md#p1-在线适配结果)
+
+The P2 stress run used the passing P1 actor recipe. Each seed used 150 training episodes and scored 0/100 safe at every scheduled validation. The selected checkpoints recorded 75/25, 78/22 and 72/28 crashes/timeouts. The privileged script also scored 0/100, leaving physical feasibility open. [P2 stress results](../agent/docs/ADAPTATION.md#p2-弱姿控压力档)
+
+Source safety-margin experiment C completed 24 nominal S3 rounds with seed 33. Validation selected round 12. All 100 nominal landings were safe and in target. At inertia ×2.5, ×3 and ×4 the selected checkpoint landed safely 97, 89 and 57 times, compared with 94, 76 and 36 for v1. Nominal mean first-touchdown speed fell from 1.35597 to 1.01526 m/s. It exceeded the 1.0 m/s limit, so the team’s predeclared decision rule excludes C from the retraining recipe. The four verification suites completed, with 125 agent tests passed and one skipped. [C decision and comparison](../agent/docs/ADAPTATION.md#c-源域首次触地速度余量)
 
 ## 2026-11-26 — Source-domain transfer sensitivity
 

@@ -123,7 +123,7 @@ rq2_identical_ksp_dataset = true
 # Still implementation recommendations unless a later decision record says otherwise.
 dynamics = "rigid_body_6dof"
 # Core adapter follows Gymnasium semantics but does not require the gymnasium
-# package; KSPGymEnv is the thin gym.Env view and the reward remains undefined.
+# package. KSPGymEnv is the thin Gymnasium view. Recording enables the versioned reward.
 step_api = "gymnasium_compatible_core"
 time_source = "simulation_ut"
 # KSP reset is best-effort; the observed state is authoritative. Exact

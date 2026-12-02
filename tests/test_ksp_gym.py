@@ -54,6 +54,33 @@ def _observation():
 
 
 class KSPGymEnvTests(unittest.TestCase):
+    def test_real_adapter_under_gym_holds_decision_boundary_and_uses_task_reward(self):
+        import test_ksp_env as fixtures
+        from ksp_env import KSPEnv
+
+        fixture = fixtures.StepSequencingTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        core, conn = fixture.make_env(nominal=True, horizon_s=.12)
+        core.config.raw["action"]["rcs_axis_signs"] = (-1, 1, 1)
+        env = KSPGymEnv(KSPEnv(core.config, connection=conn, enable_reward=True))
+        self.addCleanup(env.close)
+        conn.space_center.load = lambda name: setattr(conn.krpc, "game_state_loads", 2)
+        _, reset = env.reset(options={"save_name": "test"})
+        self.assertTrue(env.env._session_active)
+        _, reward, term, trunc, first = env.step([.2, .5, 0., 0.])
+        self.assertFalse(term or trunc)
+        self.assertTrue(first["reward_defined"])
+        self.assertAlmostEqual(reward, sum(first["reward_terms"].values()))
+        self.assertEqual(reset["reset_ut_s"], first["ut_start_s"])
+        self.assertEqual(first["applied_action"][1], -.5)
+        _, _, term, trunc, final = env.step([0.] * 4)
+        self.assertFalse(term)
+        self.assertTrue(trunc)
+        self.assertEqual(final["status"], "timeout")
+        self.assertEqual(first["ut_end_s"], final["ut_start_s"])
+        self.assertFalse(env.env._session_active)
+
     def test_spaces_and_reset_options(self):
         adapter = _FakeAdapter()
         env = KSPGymEnv(adapter)

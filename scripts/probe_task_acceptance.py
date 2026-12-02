@@ -34,6 +34,7 @@ for path in (PROJECT_ROOT, PROJECT_ROOT / "simulator" / "src"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+from scripts.probe_task_episode import _restore_base
 from ksp_env import Action, InitialState, KSPConnectionError, KSPEnv, ResetError
 from ksp_env.initial_states import InitialStateEnvelope, sample_bank
 from ksp_env.episode import tilt_deg
@@ -190,14 +191,15 @@ def _run_episode(
     *,
     max_steps: int,
     record_steps: bool,
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    observation = env.observe()
-    start_fuel = float(observation.main_engine_fuel)
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     records: list[dict[str, Any]] = []
     terminal: dict[str, Any] = {"status": None, "limit_reached": True}
     controller.reset()
 
     with env.control_session():
+        observation, ut, _ = env.observe_episode_start(require_initial_envelope=True)
+        start = dict(_observation_dict(observation), ut_s=ut, initial_state_check=env.last_initial_state_check)
+        start_fuel = float(observation.main_engine_fuel)
         for index in range(max_steps):
             action_values = controller(
                 np.asarray(observation.as_vector(), dtype=np.float64)
@@ -277,11 +279,15 @@ def _run_episode(
             "step": max_steps - 1,
             "limit_reached": True,
         }
-    return terminal, records
+    return terminal, records, start
 
 
 def _aggregate(episodes: list[dict[str, Any]]) -> dict[str, Any]:
-    attempted = [episode for episode in episodes if episode.get("terminal")]
+    attempted = [episode for episode in episodes if episode.get("terminal")
+                 and not episode["terminal"].get("limit_reached")]
+    errors = [episode for episode in episodes if episode.get("error")]
+    reset_failures = sum(episode.get("error_type") == "reset_failure"
+                         or episode["error"].startswith("ResetError:") for episode in errors)
     safe = [
         episode
         for episode in attempted
@@ -304,7 +310,9 @@ def _aggregate(episodes: list[dict[str, Any]]) -> dict[str, Any]:
         "safe_landing": len(safe),
         "safe_in_target": len(safe_in_target),
         "unsuccessful": len(unsuccessful),
-        "reset_failures": len(episodes) - count,
+        "reset_failures": reset_failures,
+        "other_errors": len(errors) - reset_failures,
+        "incomplete_attempts": len(episodes) - len(errors) - count,
         "safe_landing_rate": len(safe) / count if count else None,
         "safe_in_target_rate": len(safe_in_target) / count if count else None,
         "status_counts": {
@@ -336,17 +344,6 @@ def _aggregate(episodes: list[dict[str, Any]]) -> dict[str, Any]:
             if count
             else None
         ),
-    }
-
-
-def _restore_base(env: KSPEnv, base_save: str) -> dict[str, Any]:
-    conn = env.connection
-    conn.space_center.load(base_save)
-    conn.krpc.paused = True
-    return {
-        "save_name": base_save,
-        "paused": bool(conn.krpc.paused),
-        "vessel": conn.space_center.active_vessel.name,
     }
 
 
@@ -468,18 +465,19 @@ def main() -> int:
                     "elapsed_s": reset_info.elapsed_s,
                     "initial_state_check": reset_info.initial_state_check,
                 }
-                episode["start"] = _observation_dict(observation)
+                episode["reset"]["observed"] = _observation_dict(observation)
                 print(
                     f"  start: clearance={observation.position_m[2]:.3f} m, "
                     f"vz={observation.velocity_m_s[2]:.3f} m/s, "
                     f"fuel={observation.main_engine_fuel:.2f} kg"
                 )
-                terminal, records = _run_episode(
+                terminal, records, start = _run_episode(
                     env,
                     controller,
                     max_steps=args.max_steps,
                     record_steps=args.record_steps,
                 )
+                episode["start"] = start
                 episode["terminal"] = terminal
                 episode["records"] = records
                 print(
@@ -489,6 +487,7 @@ def main() -> int:
                     f"time={terminal.get('episode_time_s')}"
                 )
             except Exception as exc:
+                episode["error_type"] = getattr(exc, "error_type", type(exc).__name__)
                 episode["error"] = f"{type(exc).__name__}: {exc}"
                 report["errors"].append(
                     f"sample {index}: {type(exc).__name__}: {exc}"
@@ -500,7 +499,7 @@ def main() -> int:
         report["restored"] = _restore_base(env, base_save)
         print(f"restored: {base_save}; paused=True")
         _write(report, args.output)
-        return 0
+        return int(bool(report["errors"] or report["aggregate"]["incomplete_attempts"]))
     except KeyboardInterrupt:
         return 130
     finally:

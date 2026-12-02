@@ -2,7 +2,10 @@
 import json
 from pathlib import Path
 
+from mun_lander import SimConfig
+
 from .dataset import file_hash, save_dataset
+from .interface import config_from_spec
 
 
 def add_policy_commands(commands):
@@ -14,11 +17,13 @@ def add_policy_commands(commands):
     prepare.add_argument("--validation", type=Path, required=True, help="frozen validation manifest")
     prepare.add_argument("--seed", type=int, default=230)
     prepare.add_argument("--episodes", type=int, default=200)
+    prepare.add_argument("--sim-config", type=SimConfig.from_json)
     prepare.set_defaults(handler=prepare_vertical)
 
     manifests = commands.add_parser("prepare-nominal", help="freeze or verify the two official 6DOF manifests")
     manifests.add_argument("--validation", type=Path, required=True)
     manifests.add_argument("--test", type=Path, required=True)
+    manifests.add_argument("--sim-config", type=SimConfig.from_json)
     manifests.set_defaults(handler=prepare_nominal)
 
     report = commands.add_parser("report", help="select on validation and evaluate clone, online and scripted policies")
@@ -41,6 +46,7 @@ def add_policy_commands(commands):
     train.add_argument("--device", choices=("auto", "cpu", "mps", "cuda"), default="cpu")
     train.add_argument("--seed", type=int, default=31)
     train.add_argument("--set", action="append", default=[], metavar="key=value", help="override a training config value with JSON")
+    train.add_argument("--sim-config", type=SimConfig.from_json, help="verify the training vehicle against the checkpoint")
     train.set_defaults(handler=train_policy_command)
 
     evaluate = commands.add_parser("evaluate-policy", aliases=["validate"], help="evaluate a simulator policy on its frozen validation starts")
@@ -62,7 +68,7 @@ def prepare_nominal(args):
 
     if args.test.resolve() == args.validation.resolve():
         raise ValueError("validation and test require distinct files")
-    return {split: prepare_manifest(path, split)["sha256"] for split, path in
+    return {split: prepare_manifest(path, split, config=args.sim_config)["sha256"] for split, path in
             (("validation", args.validation), ("test", args.test))}
 
 
@@ -77,8 +83,8 @@ def prepare_vertical(args):
 
     if args.out.exists():
         raise FileExistsError(args.out)
-    manifest = prepare_validation(args.validation)
-    replay, metadata = collect_prefill(seed=args.seed, episodes=args.episodes)
+    manifest = prepare_validation(args.validation, config=args.sim_config)
+    replay, metadata = collect_prefill(seed=args.seed, episodes=args.episodes, config=args.sim_config)
     save_dataset(args.out, replay, metadata)
     return {"episodes": len(replay.episodes), "env_steps": metadata["env_steps"],
             "validation_manifest_sha256": manifest["sha256"], "out": str(args.out)}
@@ -95,7 +101,7 @@ def train_policy_command(args):
             raise ValueError(f"expected a known configuration key=value, got {assignment!r}")
         config[key] = json.loads(raw)
     return train_policy(config, args.data, args.world_model, args.validation, args.out, args.seed,
-                        computation_device(args.device), resume=args.resume)
+                        computation_device(args.device), resume=args.resume, expected_config=args.sim_config)
 
 
 def evaluate_policy(args):
@@ -111,19 +117,20 @@ def evaluate_policy(args):
 
     device = computation_device(args.device)
     policy = load_policy(args.checkpoint, device=device)
+    config = config_from_spec(policy.spec)
     if policy.actor.vertical_only:
         manifest = load_validation(args.validation)
-        result = evaluate_vertical(policy, manifest)
+        result = evaluate_vertical(policy, manifest, config=config)
     else:
-        manifest = load_manifest(args.validation, "validation")
-        result = evaluate_nominal(policy, manifest)
+        manifest = load_manifest(args.validation, "validation", config=config)
+        result = evaluate_nominal(policy, manifest, config=config)
     result["checkpoint_sha256"] = file_hash(args.checkpoint)
     if args.paired_returns:
         model = load_training_world_model(args.checkpoint, device=device)
         if policy.actor.vertical_only:
-            paired = paired_returns(model, policy.actor, policy, manifest, horizon=32)
+            paired = paired_returns(model, policy.actor, policy, manifest, horizon=32, config=config)
         else:
-            paired = compare_returns(model, policy.actor, manifest, policy_trajectories(policy, manifest))
+            paired = compare_returns(model, policy.actor, manifest, policy_trajectories(policy, manifest, config=config))
         official = [(ep["start_id"], ep["status"]) for ep in result["episodes"]]
         observed = [(ep["start_id"], ep["status"]) for ep in paired["episode_outcomes"]]
         if official != observed:
@@ -155,7 +162,12 @@ def plot_curves(args):
     if any(nominal):
         if not all(nominal):
             raise ValueError("vertical and nominal runs use different validation tasks")
-        return plot_nominal(runs, args.out, plt, PercentFormatter, StrMethodFormatter)
+        limits = {row["max_touchdown_speed_m_s"] for _, rows in runs for row in rows
+                  if "max_touchdown_speed_m_s" in row}
+        if len(limits) > 1:
+            raise ValueError("nominal curves have different touchdown speed limits")
+        speed_limit = next(iter(limits), SimConfig().landing.max_touchdown_speed)
+        return plot_nominal(runs, args.out, plt, PercentFormatter, StrMethodFormatter, speed_limit)
     with_clone = [(name, rows) for name, rows in runs if any(r.get("phase") == "bc_only" for r in rows)]
     if with_clone:
         fig, (ax, phases) = plt.subplots(1, 2, figsize=(11.4, 4.5), width_ratios=(1.6, 1),
@@ -221,7 +233,7 @@ def plot_curves(args):
     return {"out": str(args.out)}
 
 
-def plot_nominal(runs, out, plt, percent_formatter, number_formatter):
+def plot_nominal(runs, out, plt, percent_formatter, number_formatter, speed_limit):
     manifests = {row["starts_sha256"] for _, rows in runs for row in rows}
     if len(manifests) != 1:
         raise ValueError("all nominal curves must use the same validation manifest")
@@ -244,8 +256,7 @@ def plot_nominal(runs, out, plt, percent_formatter, number_formatter):
             if field == "safe_landing_rate":
                 ax.axhline(.8, color="0.4", ls="--", lw=1, label="Qualification (80%)")
             if field == "mean_touchdown_speed_m_s":
-                from .sim_config import get_sim_config
-                ax.axhline(get_sim_config().landing.max_touchdown_speed, color="0.4", ls=":", lw=1, label="Impact speed limit")
+                ax.axhline(speed_limit, color="0.4", ls=":", lw=1, label="Impact speed limit")
             ax.set_title(title)
             ax.xaxis.set_major_formatter(number_formatter("{x:,.0f}"))
             ax.tick_params(axis="x", labelsize=8)

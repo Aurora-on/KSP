@@ -8,6 +8,7 @@ import unittest
 from ksp_env.frames import (
     DEFAULT_BODY_TO_TASK,
     SURFACE_TO_TARGET,
+    inverse_transform_body_angular_velocity,
     matrix_determinant,
     matrix_multiply,
     matrix_transpose,
@@ -62,6 +63,13 @@ class FrameTests(unittest.TestCase):
             tuple(round(value, 6) for value in matrix_vector(rotation, (0.0, 0.0, 1.0))),
             (0.0, 0.0, 1.0),
         )
+
+    def test_inverse_rate_under_nonsymmetric_body_reflection(self):
+        mapping = ((0., -1., 0.), (0., 0., 1.), (1., 0., 0.))
+        self.assertEqual(matrix_determinant(mapping), -1.)
+        requested = (0.01, -0.02, 0.03)
+        ksp_rate = inverse_transform_body_angular_velocity(requested, body_to_task=mapping)
+        self.assertEqual(transform_body_angular_velocity(ksp_rate, body_to_task=mapping), requested)
 
     def test_body_angular_velocity_uses_pseudovector_sign(self):
         self.assertEqual(

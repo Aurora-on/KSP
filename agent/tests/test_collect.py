@@ -40,8 +40,10 @@ def test_collection_on_nominal_simulator():
             np.testing.assert_array_equal(ep.action[0], controller(obs))
         else:
             assert not np.array_equal(ep.action[0], controller(obs))
+        first_frame = details["first_touchdown_frame"]
         for t, action in enumerate(ep.action):
             obs, reward, terminated, truncated, info = env.step(action)
+            assert bool(info["touchdown_count"]) == (first_frame is not None and first_frame <= t + 1)
             np.testing.assert_array_equal(ep.obs[t + 1], obs)
             np.testing.assert_array_equal(action, info["applied_action"])
             assert ep.reward[t] == np.float32(reward)
@@ -83,8 +85,10 @@ def test_action_and_outcome_metadata_remain_separate(monkeypatch):
     record = metadata["episode_provenance"][0]
     assert metadata["status_counts"] == {"timeout": 1}
     assert record["touchdown_speed"] is None and record["touchdown_tilt_deg"] is None
+    assert record["first_touchdown_frame"] is None
     ep = replay.episodes[0]
-    assert set(vars(ep)) == {"obs", "action", "reward", "terminated", "truncated", "dt"}
+    assert set(vars(ep)) == {"obs", "action", "reward", "terminated", "truncated", "dt", "contact"}
+    assert ep.contact is None
     np.testing.assert_array_equal(ep.action[0], applied)
     np.testing.assert_array_equal(ep.obs[-1], final)
     assert ep.truncated[-1] and not ep.terminated[-1]

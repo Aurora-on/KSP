@@ -16,8 +16,19 @@ from .contracts import Observation
 CONTACT_SITUATIONS = frozenset({"landed", "splashed"})
 
 
+@dataclass(frozen=True, kw_only=True)
+class VesselIntegrity:
+    """Component telemetry at one UT, before acquiring other sensors."""
+    part_count: int | None = None
+    leg_count: int | None = None
+    grounded_legs: int = 0
+    broken_legs: int = 0
+    vessel_type: str = ""
+    vessel_destroyed: bool = False
+
+
 @dataclass(frozen=True)
-class ContactSample:
+class ContactSample(VesselIntegrity):
     """One contact-relevant telemetry sample in task-frame units.
 
     ``clearance_m`` is the unclamped contact-patch clearance. KSP's situation
@@ -28,7 +39,6 @@ class ContactSample:
     ut_s: float
     situation: str
     surface_altitude_m: float
-    clearance_m: float
     speed_m_s: float
     vertical_speed_m_s: float
     horizontal_speed_m_s: float
@@ -36,10 +46,8 @@ class ContactSample:
     angular_speed_rad_s: float
     horizontal_error_m: float
     main_engine_fuel: float
-    grounded_legs: int = 0
-    part_count: int | None = None
-    leg_count: int | None = None
-    broken_legs: int = 0
+    clearance_m: float | None = None
+    rcs_fuel_kg: float = 0.0
 
 
 @dataclass
@@ -60,6 +68,10 @@ class EpisodeState:
     done: bool = False
     initial_part_count: int | None = None
     initial_leg_count: int | None = None
+    initial_main_fuel_kg: float | None = None
+    initial_rcs_fuel_kg: float | None = None
+    main_fuel_used_kg: float = 0.0
+    rcs_fuel_used_kg: float = 0.0
     damage_detected: bool = False
     damage_reason: str | None = None
 
@@ -103,34 +115,10 @@ def is_contact(sample: ContactSample) -> bool:
     """
 
     return (
-        sample.clearance_m <= 0.0
+        (sample.clearance_m is not None and sample.clearance_m <= 0.0)
         or sample.situation in CONTACT_SITUATIONS
         or sample.grounded_legs > 0
     )
-
-
-def damage_reason(
-    episode: EpisodeState, sample: ContactSample
-) -> str | None:
-    """Return a conservative structural-integrity failure, if observed."""
-
-    if sample.situation == "destroyed":
-        return "vessel_destroyed"
-    if (
-        sample.part_count is not None
-        and episode.initial_part_count is not None
-        and sample.part_count < episode.initial_part_count
-    ):
-        return "part_loss"
-    if (
-        sample.leg_count is not None
-        and episode.initial_leg_count is not None
-        and sample.leg_count < episode.initial_leg_count
-    ):
-        return "leg_loss"
-    if sample.broken_legs > 0:
-        return "broken_leg"
-    return None
 
 
 def touchdown_event(
@@ -151,7 +139,7 @@ def touchdown_event(
         "horizontal_speed_m_s": impact.horizontal_speed_m_s,
         "tilt_deg": impact.tilt_deg,
         "angular_speed_rad_s": impact.angular_speed_rad_s,
-        "horizontal_error_m": impact.horizontal_error_m,
+        "horizontal_error_m": current.horizontal_error_m,
         "surface_altitude_m": current.surface_altitude_m,
         "clearance_m": current.clearance_m,
         "preimpact_clearance_m": impact.clearance_m,
@@ -169,36 +157,52 @@ def initialize_episode(
     safety: Mapping[str, float],
 ) -> EpisodeState:
     contact = is_contact(sample)
+    damage = damage_reason(None, sample)
     status = "flying"
-    done = False
-    damage = None
-    if sample.situation == "destroyed":
-        damage = "vessel_destroyed"
-    elif sample.broken_legs > 0:
-        damage = "broken_leg"
-    if damage is not None:
+    if damage:
         status = "crash"
-        done = True
     elif contact:
-        if safe_motion(sample, safety):
-            status = "stabilizing"
-        else:
-            status = "crash"
-            done = True
+        status = "stabilizing" if safe_motion(sample, safety) else "crash"
     return EpisodeState(
         started_ut_s=float(ut_s),
+        initial_part_count=sample.part_count,
+        initial_leg_count=sample.leg_count,
+        initial_main_fuel_kg=sample.main_engine_fuel,
+        initial_rcs_fuel_kg=sample.rcs_fuel_kg,
         contact=contact,
         stable_time_s=0.0,
         status=status,
+        done=status == "crash",
+        damage_detected=damage is not None,
+        damage_reason=damage,
         previous_sample=sample,
         last_airborne_sample=None if contact else sample,
         last_observation=observation,
-        done=done,
-        initial_part_count=sample.part_count,
-        initial_leg_count=sample.leg_count,
-        damage_detected=damage is not None,
-        damage_reason=damage,
     )
+
+
+def damage_reason(episode: EpisodeState | None, sample: VesselIntegrity) -> str | None:
+    """Classify structural damage from the reset baseline and current telemetry."""
+    if sample.vessel_destroyed or (isinstance(sample, ContactSample) and sample.situation == "destroyed"):
+        return "vessel_destroyed"
+    if sample.vessel_type == "debris":
+        return "debris"
+    if sample.broken_legs:
+        return "broken_leg"
+    if episode is not None:
+        if (sample.part_count is not None and episode.initial_part_count is not None
+                and sample.part_count < episode.initial_part_count):
+            return "part_loss"
+        if (sample.leg_count is not None and episode.initial_leg_count is not None
+                and sample.leg_count < episode.initial_leg_count):
+            return "leg_loss"
+    return None
+
+
+def record_damage(episode: EpisodeState, reason: str) -> None:
+    episode.done = episode.damage_detected = True
+    episode.status = "crash"
+    episode.damage_reason = reason
 
 
 def update_episode(
@@ -210,27 +214,22 @@ def update_episode(
     horizon_s: float,
 ) -> None:
     episode.elapsed_s += dt_s
+    previous = episode.previous_sample
+    if previous is not None:
+        episode.main_fuel_used_kg += max(0.0, previous.main_engine_fuel - sample.main_engine_fuel)
+        episode.rcs_fuel_used_kg += max(0.0, previous.rcs_fuel_kg - sample.rcs_fuel_kg)
     contact_now = is_contact(sample)
 
-    if not episode.done:
-        damage = damage_reason(episode, sample)
-        if damage is not None:
-            episode.damage_detected = True
-            episode.damage_reason = damage
-            episode.status = "crash"
-            episode.done = True
-
-    # A collision can destroy parts on the tick after the first crash
-    # classification. Keep recording that damage even when the episode is
-    # already terminal due to the touchdown limits.
+    # Diagnostic traces can supply further samples after a crash. Preserve
+    # structural damage visible only after KSP resolves the collision.
     if episode.done and episode.status == "crash":
         damage = damage_reason(episode, sample)
-        if damage is not None:
-            episode.damage_detected = True
-            episode.damage_reason = damage
-
+        if damage:
+            record_damage(episode, damage)
     if not episode.done:
-        if episode.contact and not contact_now:
+        if episode.status == "crash":
+            episode.done = True
+        elif episode.contact and not contact_now:
             episode.contact = False
             episode.stable_time_s = 0.0
             episode.status = "flying"
@@ -264,8 +263,19 @@ def update_episode(
                 episode.status = "safe_landing"
                 episode.done = True
 
+        # Record contact evidence even when damage overrides the landing result on this tick.
+        damage = damage_reason(episode, sample)
+        if damage:
+            record_damage(episode, damage)
+
+        clearance = sample.clearance_m if sample.clearance_m is not None else sample.surface_altitude_m
+        if not episode.done and (sample.horizontal_error_m > safety.get("max_horizontal_distance", 1000.0)
+                                 or clearance > safety.get("max_altitude", 2000.0)):
+            episode.status = "out_of_bounds"
+            episode.done = True
+
         if not episode.done and not episode.contact:
-            if observation.main_engine_fuel <= 0.0:
+            if sample.main_engine_fuel <= 1e-6:
                 episode.status = "fuel_exhausted"
                 episode.done = True
             else:
@@ -287,8 +297,8 @@ def episode_info(
     ut_start: float | None,
     ut_end: float | None,
     physics_ticks: int,
-    control_interval_s: float,
-    control_hz: float,
+    control_interval_s: float | None,
+    control_hz: float | None,
     safety: Mapping[str, float],
     *,
     vessel_destroyed: bool = False,
@@ -310,24 +320,28 @@ def episode_info(
         "contact": episode.contact,
         "stable_time_s": episode.stable_time_s,
         "touchdown_count": episode.touchdown_count,
-        "vessel_destroyed": (
-            vessel_destroyed or episode.damage_reason == "vessel_destroyed"
-        ),
-        "damage_detected": episode.damage_detected,
-        "damage_reason": episode.damage_reason,
+        "vessel_destroyed": vessel_destroyed or episode.damage_reason == "vessel_destroyed",
         "observation_stale": observation_stale,
         "reward_defined": False,
+        "damage_detected": episode.damage_detected,
+        "damage_reason": episode.damage_reason,
+        "is_success": episode.status == "safe_landing",
+        "main_fuel_used_kg": episode.main_fuel_used_kg,
+        "rcs_fuel_used_kg": episode.rcs_fuel_used_kg,
+        "total_fuel_used_kg": episode.main_fuel_used_kg + episode.rcs_fuel_used_kg,
+        "step_main_fuel_used_kg": 0.0,
+        "step_rcs_fuel_used_kg": 0.0,
     }
     if sample is not None:
         info.update(
             {
                 "situation": sample.situation,
-                "surface_altitude_m": sample.surface_altitude_m,
-                "clearance_m": sample.clearance_m,
-                "grounded_legs": sample.grounded_legs,
                 "part_count": sample.part_count,
                 "leg_count": sample.leg_count,
+                "grounded_legs": sample.grounded_legs,
                 "broken_legs": sample.broken_legs,
+                "surface_altitude_m": sample.surface_altitude_m,
+                "clearance_m": sample.clearance_m,
                 "speed_m_s": sample.speed_m_s,
                 "vertical_speed_m_s": sample.vertical_speed_m_s,
                 "horizontal_speed_m_s": sample.horizontal_speed_m_s,
@@ -339,11 +353,10 @@ def episode_info(
         )
     if episode.touchdown is not None:
         info["touchdown"] = dict(episode.touchdown)
-        info["landing_error_m"] = episode.touchdown["horizontal_error_m"]
-        info["safe_in_target"] = (
-            episode.status == "safe_landing"
-            and episode.touchdown["horizontal_error_m"] <= safety["target_radius_m"]
-        )
+    error = episode.touchdown["horizontal_error_m"] if episode.touchdown else info.get("horizontal_error_m")
+    info["landing_error_m"] = error
+    info["in_target"] = error is not None and error <= safety["target_radius_m"]
+    info["safe_in_target"] = info["is_success"] and info["in_target"]
     if episode.last_touchdown is not None:
         info["last_touchdown"] = dict(episode.last_touchdown)
     return info

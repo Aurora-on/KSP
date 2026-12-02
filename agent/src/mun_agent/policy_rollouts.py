@@ -7,13 +7,12 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
-from mun_lander import LanderEnv
-
-from .sim_config import get_sim_config
+from mun_lander import LanderEnv, SimConfig
 from mun_lander.evaluation import rollout
 
+from .sim_config import get_sim_config
 from .collect import _collect_episode
-from .interface import to_internal_action, to_native_action
+from .interface import ground_frames, to_internal_action, to_native_action
 from .replay import Replay
 
 
@@ -53,14 +52,15 @@ class AppliedPolicy:
         return self.action_transform(action) if self.action_transform else action
 
 
-def collect_from_manifest(policy, manifest, *, noise_std=.1, action_transform=None):
+def collect_from_manifest(policy, manifest, *, noise_std=.1, action_transform=None, config: SimConfig | None = None):
     """Collect current-policy transitions using independent internal-coordinate action noise."""
     if not np.isfinite(noise_std) or noise_std < 0:
         raise ValueError("noise_std must be finite and nonnegative")
     seed, episodes = manifest["seed"], len(manifest["starts"])
     if manifest["split"] != "train":
         raise ValueError("online collection requires training starts")
-    env = LanderEnv(get_sim_config())
+    config = get_sim_config(config)
+    env = LanderEnv(config)
     collected, rows = [], []
     try:
         for start in manifest["starts"]:
@@ -74,14 +74,15 @@ def collect_from_manifest(policy, manifest, *, noise_std=.1, action_transform=No
         env.close()
     return Replay(collected), {
         "split": "train", "seed": seed, "episodes": episodes, "manifest": manifest,
+        "source_config": config.to_dict(),
         "train_manifest_sha256": manifest["sha256"], "reset_seeds": [s["seed"] for s in manifest["starts"]],
         "status_counts": dict(Counter(row["status"] for row in rows)), "episode_provenance": rows,
         "env_steps": sum(map(len, collected)),
     }
 
 
-def policy_trajectories(policy, manifest):
-    config = get_sim_config()
+def policy_trajectories(policy, manifest, *, config: SimConfig | None = None):
+    config = get_sim_config(config)
     for entry in manifest["starts"]:
         yield rollout(config, entry["initial_state"], entry["seed"], policy, record=True)
 
@@ -109,12 +110,12 @@ def compare_returns(model, actor, manifest, trajectories, *, horizon=32, throttl
     starts, real_first_actions, records, episodes = [], [], [], []
     for entry, (outcome, traj) in zip(manifest["starts"], trajectories, strict=True):
         length = outcome["transitions"]
-        features = episode_features(traj["observations"], model.spec)
+        features = episode_features(traj["observations"], model.spec, contact=traj.get("contact"))
         last_full = max(0, length - horizon)
         origins = {"reset": 0, "middle": min(length // 2, last_full), "terminal": last_full}
         height = traj["observations"][:, 2]
-        contact = np.flatnonzero((height[:-1] >= model.spec["ground_epsilon_m"])
-                                 & (height[1:] < model.spec["ground_epsilon_m"]))
+        ground = ground_frames(traj["observations"], model.spec, traj.get("contact"))
+        contact = np.flatnonzero(~ground[:-1] & ground[1:])
         if contact.size:
             origins["first_contact"] = min(last_full, max(0, int(contact[0]) - horizon // 2))
         touchdown = outcome["touchdown"]

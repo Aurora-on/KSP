@@ -6,20 +6,21 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from .sim_config import get_sim_config
+from mun_lander import SimConfig
 
 from .dataset import load_dataset
 from .deterministic import DeterministicModel
 from .fit import code_version
-from .interface import deterministic_spec, episode_features, physical_fields, to_internal_action
+from .interface import dataset_config, deterministic_spec, episode_features, physical_fields, to_internal_action
 
 
 class EpisodeWindows:
     """Vectorized episode indexing with equally covered transition and terminal targets."""
     def __init__(self, replay, record, spec, device):
+        self.spec = spec
         self.lengths = np.array([len(ep) for ep in replay.episodes])
         self.offsets = np.r_[0, self.lengths.cumsum()[:-1]]
-        frames = [episode_features(ep.obs, spec) for ep in replay.episodes]
+        frames = [episode_features(ep.obs, spec, contact=ep.contact) for ep in replay.episodes]
         self.mean = np.concatenate(frames)[:, :16].mean(0, dtype=np.float64).tolist()
         self.status = [p["status"] for p in record["episode_provenance"]]
         labels = []
@@ -116,44 +117,50 @@ def dev_score(model, data):
                 terminal_window_mae=tail_error.mean().item())
 
 
-def fit_deterministic(train_path, dev_path, out, config, seed=31, device="cpu"):
+def fit_deterministic(train_path, dev_path, out, settings=None, seed=31, device="cpu", *,
+                      config: SimConfig | None = None):
+    # Accept the original keyword name for training hyperparameters.
+    if settings is None and isinstance(config, dict):
+        settings, config = config, None
     start = time.monotonic()
-    if config.get("model_type") != "deterministic" or config["length"] != 8:
+    if settings.get("model_type") != "deterministic" or settings["length"] != 8:
         raise ValueError("expected deterministic configuration with k=8")
-    if not 0 < config["max_seconds"] <= 1800:
+    if not 0 < settings["max_seconds"] <= 1800:
         raise ValueError("fit budget must be in (0, 1800] seconds")
     for key in ("batch_size", "updates", "width", "checkpoint_every", "cpu_threads"):
-        if type(config[key]) is not int or config[key] <= 0:
+        if type(settings[key]) is not int or settings[key] <= 0:
             raise ValueError(f"{key} must be a positive integer")
     for key in ("learning_rate", "event_weight"):
-        if not math.isfinite(config[key]) or config[key] <= 0:
+        if not math.isfinite(settings[key]) or settings[key] <= 0:
             raise ValueError(f"{key} must be finite and positive")
     device = torch.device(device)
     if device.type == "cpu":
-        torch.set_num_threads(config["cpu_threads"])
+        torch.set_num_threads(settings["cpu_threads"])
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    spec = deterministic_spec(get_sim_config())
     train_replay, train_record = load_dataset(train_path)
     dev_replay, dev_record = load_dataset(dev_path)
+    config = dataset_config(train_record, config)
+    dataset_config(dev_record, config)
+    spec = deterministic_spec(config, settings.get("ground_epsilon_m", 3e-6))
     if set(train_record["reset_seeds"]) & set(dev_record["reset_seeds"]):
         raise ValueError("training and development reset seeds overlap")
     train = EpisodeWindows(train_replay, train_record, spec, device)
     dev = EpisodeWindows(dev_replay, dev_record, spec, device)
-    model = DeterministicModel(spec, width=config["width"], event_weight=config["event_weight"],
-                               kinematic=config.get("kinematic", False),
-                               contact_margin=config.get("contact_margin", False)).to(device)
+    model = DeterministicModel(spec, width=settings["width"], event_weight=settings["event_weight"],
+                               kinematic=settings.get("kinematic", False),
+                               contact_margin=settings.get("contact_margin", False)).to(device)
     model.delta_std.copy_((train.following[:, :16] - train.current[:, :16]).std(0, unbiased=False).clamp_min(1e-6))
     dynamics_params = [*model.dynamics.parameters(), *model.event.parameters()]
     groups = [{"params": [*dynamics_params, *model.diagnostic_reward.parameters()]}]
     if model.kinematic:
         model.initialize_liftoff(train.current, train.actions, train.following)
-        groups.append({"params": model.liftoff.parameters(), "lr": config["learning_rate"] * 0.001})
+        groups.append({"params": model.liftoff.parameters(), "lr": settings["learning_rate"] * 0.001})
         dynamics_params.extend(model.liftoff.parameters())
-    optimizer = torch.optim.Adam(groups, lr=config["learning_rate"])
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, config["updates"],
-                                                          eta_min=0.0 if model.kinematic else config["learning_rate"] * 0.1)
-    provenance = dict(model_type="deterministic", schema_version=1, config=config, seed=seed,
+    optimizer = torch.optim.Adam(groups, lr=settings["learning_rate"])
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, settings["updates"],
+                                                          eta_min=0.0 if model.kinematic else settings["learning_rate"] * 0.1)
+    provenance = dict(model_type="deterministic", schema_version=1, config=settings, seed=seed,
                       device=str(device), code=code_version(), env_steps=train_record["env_steps"])
     for role, record in (("train", train_record), ("dev", dev_record)):
         provenance.update({role + "_reset_seeds": record["reset_seeds"],
@@ -166,8 +173,8 @@ def fit_deterministic(train_path, dev_path, out, config, seed=31, device="cpu"):
     best_score = float("inf")
     best_update = None
     with (out / "metrics.jsonl").open("x") as log:
-        for update in range(1, config["updates"] + 1):
-            batch = train.sample(rng, config["batch_size"], config["length"])
+        for update in range(1, settings["updates"] + 1):
+            batch = train.sample(rng, settings["batch_size"], settings["length"])
             losses = model.losses(*batch)
             optimizer.zero_grad(set_to_none=True)
             sum(losses).backward()
@@ -177,8 +184,8 @@ def fit_deterministic(train_path, dev_path, out, config, seed=31, device="cpu"):
             optimizer.step()
             scheduler.step()
             elapsed = time.monotonic() - start
-            done = elapsed >= config["max_seconds"] or update == config["updates"]
-            validate = done or update % config["checkpoint_every"] == 0
+            done = elapsed >= settings["max_seconds"] or update == settings["updates"]
+            validate = done or update % settings["checkpoint_every"] == 0
             if update == 1 or update % 100 == 0 or validate:
                 row = dict(update=update, elapsed_s=elapsed, updates_per_second=update / elapsed,
                            dynamics_loss=losses[0].item(), event_loss=losses[1].item(),

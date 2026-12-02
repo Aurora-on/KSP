@@ -3,14 +3,17 @@ import math
 
 import numpy as np
 import torch
-from .sim_config import get_sim_config
+from mun_lander import SimConfig
 
-from .interface import deterministic_spec
+from .interface import dataset_config, deterministic_spec, validate_deterministic_spec
 
 
-def fit_clone(actor, static, meta, config, rng, check_budget):
+def fit_clone(actor, static, meta, settings=None, rng=None, check_budget=None, *, config: SimConfig | None = None):
     """Fit deterministic internal-coordinate actions without changing world-model or critic weights."""
-    updates, batch, lr = config["bc_updates"], config["bc_batch"], config["bc_lr"]
+    # Older callers pass the cloning hyperparameters as the config keyword.
+    if settings is None and isinstance(config, dict):
+        settings, config = config, None
+    updates, batch, lr = settings["bc_updates"], settings["bc_batch"], settings["bc_lr"]
     if type(updates) is not int or updates < 1 or type(batch) is not int or batch < 2:
         raise ValueError("behavior cloning requires positive updates and batch >= 2")
     if not math.isfinite(lr) or lr <= 0:
@@ -22,7 +25,12 @@ def fit_clone(actor, static, meta, config, rng, check_budget):
     if not spans:
         raise ValueError("behavior cloning needs scripted demonstrations with native noise <= 0.1")
     eligible = np.concatenate(spans)
-    scale = deterministic_spec(get_sim_config())["scales"]["position"]
+    spec = getattr(static, "spec", None)
+    if spec is None:
+        spec = deterministic_spec(dataset_config(meta, config))
+    elif config is not None or "source_config" in meta:
+        validate_deterministic_spec(spec, dataset_config(meta, config))
+    scale = spec["scales"]["position"]
     heights = static.current[:, 2].detach().cpu().numpy() * scale
     near = eligible[heights[eligible] < 10.]
     device = static.current.device

@@ -53,17 +53,25 @@ class InfrastructureError(KSPEnvError):
 class KSPConnectionError(InfrastructureError):
     """The kRPC connection could not be established or was lost."""
 
+    error_type = "connection_loss"
+
 
 class VesselError(InfrastructureError):
     """No usable active vessel exists in the current scene."""
+
+    error_type = "vessel_error"
 
 
 class ResetError(InfrastructureError):
     """A reset could not load/verify the save or accept the observed state."""
 
+    error_type = "reset_failure"
+
 
 class TickError(InfrastructureError):
     """A held physics tick did not complete as expected."""
+
+    error_type = "tick_timeout"
 
 
 class EpisodeDoneError(KSPEnvError):
@@ -283,8 +291,8 @@ class StepResult:
     """One adapter step over a fixed control interval.
 
     ``terminated`` and ``truncated`` follow Gymnasium semantics.  The adapter
-    evaluates a provisional contact/stability outcome, but ``reward`` remains
-    ``None`` because the task contract does not define a reward yet.
+    evaluates the physical outcome at each tick. When enabled, the reward
+    and its seven terms are evaluated at the end of this transition.
     """
 
     observation: Observation

@@ -8,12 +8,12 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from mun_lander import LanderEnv, SimConfig
+from mun_lander import LanderEnv
 from mun_lander.evaluation import generate_initial_states
 
 from mun_agent.dataset import file_hash
 from mun_agent.imagination import Critic
-from mun_agent.interface import to_native_action
+from mun_agent.interface import config_from_spec, to_native_action
 from mun_agent.policy import load_policy
 
 
@@ -101,7 +101,7 @@ def run(args):
     critic.load_state_dict(saved["critic"])
     gamma = settings["gamma"]
     multiplier = settings.get("imagination_horizontal_cost_multiplier", 1.)
-    config = SimConfig()
+    config = config_from_spec(policy.spec)
     extra_cost = (multiplier - 1.) * config.reward.horizontal_cost
     dt = config.control_dt
     if not math.isclose(args.clock / dt, round(args.clock / dt), abs_tol=1e-8):

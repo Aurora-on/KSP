@@ -3,8 +3,12 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from mun_lander.evaluation import validate_manifest
+
 from .dataset import file_hash
-from .nominal import LEGACY_SELECTION_ORDER, SELECTION_ORDER, evaluate_nominal, load_manifest, validation_rank
+from .interface import config_from_spec
+from .nominal import (LEGACY_SELECTION_ORDER, SELECTION_ORDER, _check_manifest, evaluate_nominal,
+                      load_manifest, validation_rank)
 from .policy import load_policy
 
 
@@ -114,7 +118,8 @@ def make_report(args):
     import torch
     from .fit import computation_device
 
-    validation = load_manifest(args.validation, "validation")
+    validation = json.loads(Path(args.validation).read_text())
+    validate_manifest(validation)
     runs = list(args.run or [])
     if args.checkpoint is not None and not runs:
         runs = [args.checkpoint.parent.parent]
@@ -129,8 +134,13 @@ def make_report(args):
     if args.checkpoint and args.checkpoint.resolve() != paths["online"].resolve():
         raise ValueError("the specified checkpoint differs from the validation-selected winner")
     checksums = {name: file_hash(p) for name, p in paths.items()}
+    config = None
     for name, checkpoint in paths.items():
         saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        vehicle = config_from_spec(saved["interface_spec"])
+        if config is not None and config != vehicle:
+            raise ValueError("selected and cloned policies use different simulator configurations")
+        config = vehicle
         if (saved["provenance"]["seed"] != selected["seed"]
                 or saved["provenance"]["validation_sha256"] != validation["sha256"]
                 or saved["actor_spec"]["vertical_only"]
@@ -138,7 +148,8 @@ def make_report(args):
             raise ValueError(f"{name} checkpoint disagrees with its validation provenance")
         del saved
     # Open test only after selecting and verifying the frozen winner.
-    test = load_manifest(args.test, "test")
+    _check_manifest(validation, "validation", config=config)
+    test = load_manifest(args.test, "test", config=config)
     if {s["seed"] for s in validation["starts"]}.intersection(s["seed"] for s in test["starts"]):
         raise ValueError("validation and test starts overlap")
     out = args.out
@@ -171,7 +182,7 @@ def make_report(args):
                 if value["starts_sha256"] != manifest["sha256"] or value["checkpoint_sha256"] != checksums.get(method):
                     raise ValueError(f"previous evaluation has different inputs: {cached}")
             else:
-                value = evaluate_nominal(policy, manifest)
+                value = evaluate_nominal(policy, manifest, config=config)
                 value["checkpoint_sha256"] = checksums.get(method)
                 save_json(cached, value)
             if split == "validation" and method in paths:

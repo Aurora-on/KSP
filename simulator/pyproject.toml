@@ -16,8 +16,12 @@ demo = ["matplotlib>=3.7", "pillow>=9"]
 [project.scripts]
 mun-lander = "mun_lander.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["mun_lander", "mun_lander.configs"]
+package-dir = {"" = "src", "mun_lander.configs" = "configs"}
+
+[tool.setuptools.package-data]
+"mun_lander.configs" = ["apollo.json", "nominal.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

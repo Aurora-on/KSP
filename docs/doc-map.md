@@ -12,6 +12,7 @@ summary.
 | [`validation.md`](validation.md) | Measured evidence, commands, observed results and limitations | Current readiness or current target values |
 | [`status.md`](status.md) | Current phase, readiness, known deviations and blockers | Detailed measurements or decision rationale |
 | [`ksp-env.md`](ksp-env.md) | KSP adapter behavior and API details | Task values already owned by the config |
+| [`apollo-base-recovery.md`](apollo-base-recovery.md) | Recover or rebuild the local Apollo save and verify it in KSP | Task acceptance or a new craft selection |
 | [`todo.md`](todo.md) | Work items and dependencies | Repeated target values or evidence tables |
 | [`roadmap.md`](roadmap.md) | Stable development order and acceptance gates | Current completion status |
 | [`environment.md`](environment.md) | Environment and acceptance entry points | A second current-status table |

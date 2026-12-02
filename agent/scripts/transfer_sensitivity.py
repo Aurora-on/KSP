@@ -270,7 +270,7 @@ def main():
     if args.workers < 1:
         parser.error("--workers must be positive")
     manifest_path = args.bundle / "s3-validation.json"
-    manifest = load_manifest(manifest_path, "validation")
+    manifest = load_manifest(manifest_path, "validation", config=SimConfig())
     paths = (args.bundle / "policy.pt", args.bc)
     identity = {"online": file_hash(paths[0]), "bc_only": file_hash(paths[1]),
                 "validation_content": manifest["sha256"]}

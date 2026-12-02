@@ -1,6 +1,6 @@
 # Controlled experiment protocol
 
-Status: design adopted from `KSP_World_Model_Proposal_final.pptx` (reviewed 2026-11-17). Numeric budgets, perturbation ranges and the exact seed count remain open. No experiment has been run in this repository.
+Status: design adopted from `KSP_World_Model_Proposal_final.pptx` (reviewed 2026-11-17). Formal KSP budgets, perturbation ranges and the exact seed count remain open. The offline rehearsal exercises four optimizer paths, data splits and accounting on a shared frozen replay. [Executable rehearsal](../agent/docs/OFFLINE_COMPARISON.md)
 
 This protocol defines the comparison. `docs/task-spec.md` defines the task itself, and `configs/mun_landing.toml` is the machine-readable declaration.
 

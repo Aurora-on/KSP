@@ -34,6 +34,7 @@ class Episode:
     terminated: np.ndarray
     truncated: np.ndarray
     dt: np.ndarray | None = None
+    contact: np.ndarray | None = None
 
     def __post_init__(self):
         action = _float_array(self.action, "action")
@@ -55,6 +56,10 @@ class Episode:
                 raise ValueError("dt must contain a nonnegative elapsed duration for each transition")
             dt.setflags(write=False)
             object.__setattr__(self, "dt", dt)
+        if self.contact is not None:
+            contact = _flags(self.contact, length + 1, "contact")
+            contact.setflags(write=False)
+            object.__setattr__(self, "contact", contact)
         done = terminated | truncated
         if done[:-1].any() or not done[-1]:
             raise ValueError("only the last transition of a complete episode may end it")
@@ -78,7 +83,15 @@ class Replay:
         if not all(isinstance(ep, Episode) for ep in self.episodes):
             raise TypeError("replay expects Episode instances")
         self.has_dt = bool(self.episodes) and all(ep.dt is not None for ep in self.episodes)
+        self.has_contact = bool(self.episodes) and all(ep.contact is not None for ep in self.episodes)
         self._lengths = np.asarray([len(ep) for ep in self.episodes], dtype=np.int64)
+
+    def __len__(self):
+        return len(self.episodes)
+
+    @property
+    def transitions(self):
+        return int(self._lengths.sum())
 
     def sample(self, batch_size: int, length: int, rng: np.random.Generator, *, frame_features=None):
         """Return padded windows; flags and mask describe transitions, not frames."""
@@ -103,6 +116,8 @@ class Replay:
         if self.has_dt:
             batch["dt"] = np.zeros(shape, np.float32)
             transition_keys.append("dt")
+        if self.has_contact:
+            batch["contact"] = np.empty((batch_size, length + 1), bool)
         if frame_features is not None:
             batch["features"] = np.empty((batch_size, length + 1, frame_features[0].shape[-1]), np.float32)
         for key in ("mask", "is_first", "is_last", "terminated", "truncated"):
@@ -115,6 +130,8 @@ class Replay:
             frames = starts[rows, None] + np.arange(length + 1)
             frame_indices = np.clip(frames, 0, len(ep))
             batch["obs"][rows] = ep.obs[frame_indices]
+            if self.has_contact:
+                batch["contact"][rows] = ep.contact[frame_indices]
             if frame_features is not None:
                 batch["features"][rows] = frame_features[ep_id][frame_indices]
             steps = frames[:, :-1]
@@ -152,6 +169,13 @@ class Replay:
             payload["dt"] = np.concatenate([
                 ep.dt if ep.dt is not None else np.zeros(len(ep), np.float32) for ep in self.episodes
             ])
+        contact_flags = np.array([ep.contact is not None for ep in self.episodes], dtype=bool)
+        if contact_flags.any():
+            payload["contact"] = np.concatenate([
+                ep.contact if ep.contact is not None else np.zeros(len(ep) + 1, bool) for ep in self.episodes
+            ])
+            if not contact_flags.all():
+                payload["episode_has_contact"] = contact_flags
         out = NamedTemporaryFile(dir=path.parent, delete=False)
         temp = Path(out.name)
         try:
@@ -178,6 +202,14 @@ class Replay:
                 if "dt" not in archive:
                     raise ValueError("duration flags require a dt field")
                 duration_flags = _flags(archive["episode_has_dt"], len(lengths), "episode_has_dt")
+            contacts = None
+            contact_flags = None
+            if "contact" in archive:
+                contacts = _flags(archive["contact"], steps + len(lengths), "contact")
+            if "episode_has_contact" in archive:
+                if contacts is None:
+                    raise ValueError("contact flags require a contact field")
+                contact_flags = _flags(archive["episode_has_contact"], len(lengths), "episode_has_contact")
             fields = {key: archive[key] for key in shapes}
             if any(fields[key].shape != shape for key, shape in shapes.items()):
                 raise ValueError("replay arrays do not match recorded lengths")
@@ -188,6 +220,9 @@ class Replay:
             transition = {key: value[start:stop] for key, value in fields.items() if key != "obs"}
             if duration_flags is not None and not duration_flags[i]:
                 transition.pop("dt")
-            episodes.append(Episode(obs=fields["obs"][start + i:stop + i + 1], **transition))
+            frame_slice = slice(start + i, stop + i + 1)
+            if contacts is not None and (contact_flags is None or contact_flags[i]):
+                transition["contact"] = contacts[frame_slice]
+            episodes.append(Episode(obs=fields["obs"][frame_slice], **transition))
             start = stop
         return cls(episodes)

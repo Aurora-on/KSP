@@ -206,3 +206,32 @@ def test_continued_ground_torque_can_fail_stability_window():
     assert terminated and info["status"] == "crash"
     assert info["tilt_deg"] > env.config.landing.max_tilt_deg
     assert info["stable_time"] < env.config.landing.stability_time
+
+
+def test_one_physics_tick_throttle_delay_and_checkpoint_replay():
+    cfg = SimConfig.load_default()
+    delayed = LanderEnv(cfg, one_tick_throttle_delay=True)
+    instant = LanderEnv(replace(cfg, control_dt=cfg.physics_dt))
+    current, _ = delayed.reset(seed=18)
+    np.testing.assert_array_equal(current, instant.reset(seed=18)[0])
+    actions = np.array([[.9, .1, .4, -.5], [.2, -.4, .3, 1.]])
+    previous_throttle = 0.
+    for action in actions:
+        checkpoint = delayed.get_state()
+        first_tick = action.copy()
+        first_tick[0] = previous_throttle
+        instant.step(first_tick)
+        for _ in range(4):
+            expected = instant.step(action)[0]
+        actual, reward, *_ = delayed.step(action)
+        np.testing.assert_array_equal(actual, expected)
+        delayed.set_state(checkpoint)
+        restored = delayed.step(action)
+        np.testing.assert_array_equal(actual, restored[0])
+        assert reward == restored[1]
+        previous_throttle = action[0]
+    normal = LanderEnv(cfg)
+    with pytest.raises(ValueError, match="throttle-delay mode"):
+        normal.set_state(delayed.get_state())
+    delayed.reset(seed=18)
+    assert delayed.get_state()["previous_throttle"] == 0.0

@@ -18,10 +18,10 @@ World Models for Lunar Landing in Kerbal Space Program
 - 智能体支持模拟器演示采集、回合回放、确定性残差模型拟合、事件与回报诊断、垂直及完整六自由度策略的采集与想象训练、固定清单评估、多种子报告及 RSSM 对照。[安装与使用说明](agent/README.md)
 - [六自由度着陆模拟器](simulator/README.md)：变质量动力学、RCS 姿态控制、Gymnasium 接口、脚本控制器、可复现初态与参数扫描；仓库版稳定窗口为 5 s。
 - KSP 1.12.5 + kRPC 0.7.0 的只读诊断、遥测记录及显式灯光控制测试。
-- `ksp_env/` 支持单帧诊断、按游戏时间保持动作、逐帧触地遥测、临时接触/稳定状态、debug 低空快照创建和 `KSPGymEnv` Gymnasium 封装；正式任务仍需飞船、clearance/frame 和存档标定。[KSP 环境接口](docs/ksp-env.md)
+- `ksp_env/` 支持单帧诊断、按游戏时间保持动作、逐帧触地遥测、临时接触/稳定状态、debug 低空快照创建和 `KSPGymEnv` Gymnasium 封装；真实 KSP 已有脚本着陆、触地时序和结构损伤回归，学习策略的配对试飞待完成。[KSP 环境接口](docs/ksp-env.md)
 - Python 3.12–3.14 环境配置，固定版本的 NumPy、SciPy、Gymnasium、PyTorch、Matplotlib。
 - 完全离线的依赖、CPU/MPS 运算和本地插件文件检查。
-- Mun 任务定性契约：固定重力和平坦站点，随机初始位置/速度/姿态，RCS + 主发动机控制，5 s 稳定性窗口；初态分布、10 Hz 控制、90 s 时限、触地上限和 5 m 靶区已冻结。最终飞船已选定为 Apollo-like；两级着陆器保留为标定历史候选，两者各有一个本地基础快照。clearance/frame、正式存档和 Apollo 物理参数仍待标定，target 坐标已记录。
+- Mun 任务定性契约：固定重力和平坦站点，随机初始位置/速度/姿态，RCS + 主发动机控制，5 s 稳定性窗口；初态分布、10 Hz 控制、90 s 时限、触地上限和 5 m 靶区已冻结。最终飞船已选定为 Apollo-like；两级着陆器保留为标定历史候选，两者各有一个本地基础快照。已记录 Apollo 飞船及基座的哈希、靶点坐标、机体系映射和支腿净空测量。正式训练与测试初态库仍待冻结。
 - 2×2 预训练/想象实验协议、RQ1–RQ3 评估口径、OOD 与数据预算规范。
 - GitHub Actions 在 Python 3.12 和 3.14 上检查语法、离线诊断和模拟器，并用固定版本的 CPU PyTorch 验证智能体安装与测试。
 
@@ -111,5 +111,5 @@ simulator/     可独立安装的 6DOF 预训练模拟器、测试、接口文�
 - 观测、动作或数据格式变更时，先更新契约文档，再改代码。
 - 每两周按开发顺序中的验收节点做一次集成检查。
 
-下一步是固定实船和 Mun 下降快照，记录 TBD 数值的决策，验收 KSP `reset/step`，并按共同转移数据校准模拟器；详见 [任务契约](docs/task-spec.md)、[开发顺序](docs/roadmap.md) 与 [仓库接入说明](simulator/docs/REPOSITORY_INTEGRATION.md)。各组的具体待办见 [分组待办](docs/todo.md)。仓库尚未指定开源许可证。
+下一步是复核 Apollo 基座，冻结独立初态库与真实交互预算，并在相同 KSP 初态上比较脚本、克隆和纯 S3 学习策略。详见 [任务契约](docs/task-spec.md)、[开发顺序](docs/roadmap.md) 与 [仓库接入说明](simulator/docs/REPOSITORY_INTEGRATION.md)。各组的具体待办见 [分组待办](docs/todo.md)。仓库尚未指定开源许可证。
 

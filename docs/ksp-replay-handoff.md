@@ -16,7 +16,7 @@ For an episode with `L > 0` transitions, row `i` describes the applied action fr
 
 For `N` episodes and `T = sum(lengths)`, `replay.npz` stores `lengths` as int64 `[N]`, `obs` as `[T+N,14]`, `action` as `[T,4]` and each scalar transition field as `[T]`. A mixed legacy archive can carry a boolean `episode_has_dt[N]` mask. Outcomes live in `collection.json` under `episode_provenance[i].status`. The collector also records first-touchdown speed and tilt when available. The deterministic learner derives 18 features from the raw observation history. Per-tick contact and touchdown events are absent from the NPZ. [Replay I/O](../agent/src/mun_agent/replay.py) · [State transforms](../agent/src/mun_agent/interface.py)
 
-`load_dataset(directory)` verifies the NPZ SHA-256 and an embedded simulator **train** manifest and its hash. It compares every initial observation exactly to its manifest initial state and checks available provenance against the episode IDs, seeds, lengths, outcomes and flags. A KSP archive needs its own provenance reader or explicit conversion contract that preserves KSP split, save identity and reset observations. For the first exchange, deliver raw records with source and split identified. [Dataset reader and writer](../agent/src/mun_agent/dataset.py) · [KSP splits](../configs/mun_landing.toml)
+`load_dataset(directory)` verifies the NPZ SHA-256 and an embedded simulator **train** manifest and its hash. It compares every initial observation exactly to its manifest initial state and checks available provenance against the episode IDs, seeds, lengths, outcomes and flags. `load_ksp_dataset` verifies the KSP split, replay SHA-256, reset observations, outcome and infrastructure error counts. For the first exchange, deliver raw records with source and split identified. [Dataset reader and writer](../agent/src/mun_agent/dataset.py) · [KSP splits](../configs/mun_landing.toml)
 
 ## Controls, coordinates and time
 
@@ -75,4 +75,18 @@ with TemporaryDirectory() as tmp:
 PY
 ```
 
-The offline run produced `[174, 345]` transitions, one crash and one safe landing, with 521 observation rows and 519 action rows. The same reader opened the local `s1-train` and legacy `m2r-train` collections (200 episodes and 59,362 transitions each, with and without `dt` respectively). Live KSP landing traces, frame calibration and event labeling remain pending.
+The offline run produced `[174, 345]` transitions, one crash and one safe landing, with 521 observation rows and 519 action rows. The same reader opened the local `s1-train` and legacy `m2r-train` collections (200 episodes and 59,362 transitions each, with and without `dt` respectively). Two subsequent live Apollo calibration traces cover a scripted landing and a crash, including physical contact measurements. Both have undefined training reward. Frozen training and test replay still require independent KSP starts. [Calibration record](validation.md)
+
+## Compare an Apollo recording offline
+
+Keep the recorder's `raw_episodes.jsonl`, `replay.npz`, `collection.json` and `infrastructure_failures.jsonl` together. From the repository root with both packages installed, run
+
+```sh
+python scripts/compare_apollo_replay.py reports/apollo-flight --output reports/apollo-flight-parity.json
+```
+
+Each one- or five-decision window starts the Apollo simulator from the recorded 14-value observation. Commands run open loop for the measured UT differences, using the configured physics substeps and a fractional final substep. The report compares endpoint position, velocity, body angular rate, sign-invariant attitude angle and main fuel. It gives mean and 95th percentile over overlapping windows, by episode and over all eligible windows. The simulator uses its nominal instantaneous throttle and each window receives the applied command logged by the adapter.
+
+The checker verifies raw and archived actions, observations, episode identity, end flags, continuous UT and elapsed durations. It reports excluded windows for stale or zero-duration transitions, recorded terminal frames, observed contact and early simulated contact or termination. Windows at and after the first observed contact are excluded even when a subsequent bounce ends airborne. Infrastructure failures remain in a separate count. An empty error summary means there were no comparable windows for that horizon.
+
+Results include input and Apollo-config hashes plus the recorded source tag. Collections without an explicit backend tag carry `unspecified_ksp_recorder`; their origin needs confirmation from the operator. A Mock or Fake run exercises timestamp and action alignment. Measured simulator-to-game errors require a flight recorded from KSP.

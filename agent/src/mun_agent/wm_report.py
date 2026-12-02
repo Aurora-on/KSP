@@ -126,7 +126,7 @@ def _score_group(model, episodes, records, spec, mean_fields, posterior_rows, ho
     lengths = np.asarray([len(ep) for ep in episodes])
     action_offsets = np.cumsum(np.r_[0, lengths[:-1]])
     obs_offsets = action_offsets + np.arange(len(episodes))
-    features = np.concatenate([episode_features(ep.obs, spec) for ep in episodes])
+    features = np.concatenate([episode_features(ep.obs, spec, contact=ep.contact) for ep in episodes])
     actions = np.concatenate([to_internal_action(ep.action) for ep in episodes])
     rewards = np.concatenate([ep.reward for ep in episodes])
     done = np.concatenate([ep.terminated | ep.truncated for ep in episodes])

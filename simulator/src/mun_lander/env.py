@@ -16,7 +16,8 @@ TERMINAL = {"safe_landing", "crash", "fuel_exhausted", "timeout", "out_of_bounds
 class LanderEnv(gym.Env):
     metadata = {"render_modes": ["ansi", "rgb_array"], "render_fps": 10}
 
-    def __init__(self, config=None, render_mode=None):
+    def __init__(self, config=None, render_mode=None, *, one_tick_throttle_delay=False):
+        self.one_tick_throttle_delay = one_tick_throttle_delay
         self.config = config if config is not None else SimConfig.load_default()
         if not isinstance(self.config, SimConfig):
             raise TypeError("config must be a SimConfig")
@@ -46,6 +47,7 @@ class LanderEnv(gym.Env):
         self.time = 0.0
         self.steps = 0
         self.episode_return = 0.0
+        self.previous_throttle = 0.0
         self.initial_fuel = state.fuel
         self.rcs_fuel_used = 0.0
         self.contact = False
@@ -180,6 +182,10 @@ class LanderEnv(gym.Env):
         if u.shape != (4,) or not np.all(np.isfinite(u)):
             raise ValueError("action must be a finite vector of shape (4,)")
         applied = np.clip(u, [0,-1,-1,-1], [1,1,1,1])
+        # RCS responds immediately. Hold the previous main throttle for exactly one
+        # physics interval, including any substeps created by a contact event.
+        effective = applied.copy() if self.one_tick_throttle_delay else applied
+        delay_remaining = self.config.physics_dt if self.one_tick_throttle_delay else 0.0
         start_time = self.time
         start_fuel, start_rcs = self.state.fuel, self.rcs_fuel_used
         remaining = min(self.config.control_dt, max(0.0, self.config.max_time-self.time))
@@ -195,17 +201,23 @@ class LanderEnv(gym.Env):
                     self.status = "fuel_exhausted"
                     break
             dt = min(self.config.physics_dt, remaining)
+            if delay_remaining > 1e-10:
+                effective[0] = self.previous_throttle
+                dt = min(dt, delay_remaining)
+            elif self.one_tick_throttle_delay:
+                effective[0] = applied[0]
             if self.contact:
                 dt = min(dt, self.config.landing.stability_time-self.stable_time)
-            burn_rate = applied[0]*self.config.vehicle.max_thrust/(self.config.vehicle.main_isp*G0)
+            burn_rate = effective[0]*self.config.vehicle.max_thrust/(self.config.vehicle.main_isp*G0)
             if burn_rate > 0 and self.state.fuel > 1e-10:
                 dt = min(dt, self.state.fuel/burn_rate)
             elapsed = dt if self.contact else None
             if self.contact:
-                self._ground(applied, dt)
+                self._ground(effective, dt)
             else:
-                elapsed = self._flight(applied, dt)
+                elapsed = self._flight(effective, dt)
             remaining -= elapsed
+            delay_remaining -= elapsed
             if self.status not in TERMINAL:
                 if np.linalg.norm(self.state.position[:2]) > self.config.max_horizontal_distance or self.state.position[2] > self.config.max_altitude:
                     self.status = "out_of_bounds"
@@ -213,6 +225,7 @@ class LanderEnv(gym.Env):
                     self.status = "fuel_exhausted"
         if self.status not in TERMINAL and self.time >= self.config.max_time-1e-9:
             self.status = "timeout"
+        self.previous_throttle = float(applied[0])
         dt = self.time-start_time
         terms = compute_reward(self.state, start_fuel-self.state.fuel, self.rcs_fuel_used-start_rcs, dt, self.status, self.config)
         reward = float(sum(terms.values()))
@@ -259,6 +272,7 @@ class LanderEnv(gym.Env):
         if self.state is None:
             raise gym.error.ResetNeeded("reset before checkpointing")
         return {"schema_version": 1, "config": self.config.to_dict(), "state": self.state.to_dict(),
+                **({"previous_throttle": self.previous_throttle} if self.one_tick_throttle_delay else {}),
                 "rng": copy.deepcopy(self.np_random.bit_generator.state),
                 "action_rng": copy.deepcopy(self.action_space.np_random.bit_generator.state),
                 "time": self.time, "steps": self.steps, "episode_return": self.episode_return,
@@ -273,6 +287,11 @@ class LanderEnv(gym.Env):
         c = copy.deepcopy(checkpoint)
         if c.get("schema_version") != 1 or c.get("config") != self.config.to_dict():
             raise ValueError("checkpoint schema/configuration mismatch")
+        if self.one_tick_throttle_delay != ("previous_throttle" in c):
+            raise ValueError("checkpoint throttle-delay mode mismatch")
+        previous_throttle = c.get("previous_throttle", 0.0)
+        if not 0.0 <= previous_throttle <= 1.0:
+            raise ValueError("invalid previous throttle in checkpoint")
         state = LanderState.from_dict(c["state"])
         # Out-of-bounds terminal states are valid checkpoints.
         if state.position[2] < 0 or state.fuel > self.config.vehicle.fuel_capacity+1e-9:
@@ -325,6 +344,7 @@ class LanderEnv(gym.Env):
         except (TypeError, ValueError, KeyError) as exc:
             raise ValueError("invalid checkpoint random generator state") from exc
         self.state = state
+        self.previous_throttle = previous_throttle
         self.np_random = episode_rng
         self.action_space._np_random = action_rng
         for name in ("time", "steps", "episode_return", "initial_fuel", "rcs_fuel_used", "contact", "stable_time", "touchdown", "last_touchdown", "touchdown_count", "status"):

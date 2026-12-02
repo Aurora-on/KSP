@@ -69,8 +69,6 @@ def _distribution(values):
     errors = np.abs(np.concatenate(values))
     if not errors.size:
         return {"count": 0, "mean": None, "p50": None, "p95": None, "p99": None, "max": None}
-    if not errors.size:
-        return {"count": 0, "mean": None, "p50": None, "p95": None, "p99": None, "max": None}
     return {"count": int(errors.size), "mean": float(errors.mean()), "p50": float(np.median(errors)),
             "p95": float(np.quantile(errors, 0.95)), "p99": float(np.quantile(errors, 0.99)),
             "max": float(errors.max())}
@@ -95,7 +93,7 @@ def reward_parity(replay, metadata, spec):
             label, award = 0, -cost["abort_cost"]
         else:
             label, award = events[status]
-        states = torch.from_numpy(episode_features(ep.obs, spec)).double()
+        states = torch.from_numpy(episode_features(ep.obs, spec, contact=ep.contact)).double()
         actions = torch.from_numpy(to_internal_action(ep.action)).double()
         dt = torch.tensor(ep.dt, dtype=torch.float64)
         predicted = process_reward(states[:-1], actions, states[1:], spec, dt=dt).numpy()

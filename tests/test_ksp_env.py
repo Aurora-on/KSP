@@ -36,7 +36,7 @@ from ksp_env import (
     require_defined,
     require_number,
 )
-from ksp_env.geometry import transform_attitude, transform_body_vector
+from ksp_env.geometry import quaternion_conjugate, rotate_vector, transform_attitude, transform_body_vector
 
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "ksp_adapter_test.toml"
@@ -332,14 +332,12 @@ class _FakeResources:
         ]
 
     def has_resource(self, name):
-        return name in {"LiquidFuel", "Oxidizer"}
+        return any(resource.name == name for resource in self.all)
 
     def amount(self, name):
-        if name == "LiquidFuel":
-            return 12.0
-        if name == "Oxidizer":
-            return 4.0
-        raise KeyError(name)
+        if not self.has_resource(name):
+            raise KeyError(name)
+        return sum(resource.amount for resource in self.all if resource.name == name)
 
 
 class _FakeBody:
@@ -384,7 +382,13 @@ class _FakeVessel:
             if frame == "non_rotating"
             else (0.0, 0.0, -math.sqrt(0.5), math.sqrt(0.5))
         )
-        self.angular_velocity = lambda frame: (0.0, 0.0, 0.0)
+        self.reference_frame = "vessel"
+        self.inertial_body_rate = (0.0, 0.0, 0.0)
+
+    def angular_velocity(self, frame):
+        if frame == self.reference_frame:
+            return (0., 0., 0.)
+        return rotate_vector(self.rotation(frame), self.inertial_body_rate)
 
     def flight(self, frame):
         return _FakeFlight(self)
@@ -415,7 +419,10 @@ class _FakeDebug:
 
     def set_angular_velocity(self, angular_velocity, reference_frame=None, vessel=None):
         self.calls.append(("angular_velocity", tuple(angular_velocity)))
-        self.vessel.angular_velocity = lambda frame: tuple(angular_velocity)
+        self.angular_velocity_frame = reference_frame
+        self.vessel.inertial_body_rate = rotate_vector(
+            quaternion_conjugate(self.vessel.rotation(reference_frame)), angular_velocity
+        )
 
     def fill_all_resources(self, vessel=None):
         self.calls.append(("fill_all_resources",))
@@ -566,19 +573,19 @@ class StepSequencingTests(unittest.TestCase):
         action = Action(rcs_pitch=0.15, main_engine_throttle=0.3)
         result = env.step(action)
         self.assertEqual(vessel.control.throttle_writes.count(0.3), 1)
-        self.assertEqual(rpc.calls, ["hold"] + ["next"] * 5 + ["release"])
-        self.assertEqual(result.info["physics_ticks"], 5)
+        self.assertEqual(rpc.calls, ["hold"] + ["next"] * 2 + ["release"])
+        self.assertEqual(result.info["physics_ticks"], 2)
         self.assertAlmostEqual(result.info["control_interval_s"], 0.1)
-        self.assertAlmostEqual(result.info["ut_delta_s"], 0.1)
+        self.assertAlmostEqual(result.info["ut_delta_s"], 0.04)
         samples = result.info["tick_samples"]
         self.assertEqual(
             [s["situation"] for s in samples],
-            ["flying", "flying", "landed", "flying", "flying", "flying"],
+            ["flying", "flying", "landed"],
         )
-        self.assertEqual([s["leg_count"] for s in samples], [1] * 6)
-        self.assertEqual([s["grounded_legs"] for s in samples], [0, 1, 1, 0, 0, 0])
-        self.assertEqual([s["broken_legs"] for s in samples], [0, 0, 1, 1, 1, 1])
-        self.assertEqual([s["part_count"] for s in samples], [3, 3, 3, 2, 2, 2])
+        self.assertEqual([s["leg_count"] for s in samples], [1] * 3)
+        self.assertEqual([s["grounded_legs"] for s in samples], [0, 1, 1])
+        self.assertEqual([s["broken_legs"] for s in samples], [0, 0, 1])
+        self.assertEqual([s["part_count"] for s in samples], [3, 3, 3])
         for i, sample in enumerate(samples):
             self.assertAlmostEqual(sample["ut_s"], result.info["ut_start_s"] + i * 0.02)
             expected_altitude = 0.0 if sample["situation"] in {"landed", "splashed"} else 1.0
@@ -597,8 +604,9 @@ class StepSequencingTests(unittest.TestCase):
         self.assertFalse(result.truncated)
         self.assertTrue(result.info["episode_evaluated"])
         self.assertEqual(result.info["status"], "crash")
+        self.assertEqual(result.info["damage_reason"], "broken_leg")
         self.assertTrue(result.info["damage_detected"])
-        self.assertEqual(result.info["damage_reason"], "part_loss")
+        self.assertTrue(result.info["contact"])
 
     def test_variable_tick_lengths_use_actual_elapsed_ut(self):
         env, connection = self.make_env(nominal=True)
@@ -642,12 +650,8 @@ class StepSequencingTests(unittest.TestCase):
         env, connection = self.make_env(nominal=True)
         vessel = connection.space_center.active_vessel
 
-        calls = 0
-
         def read_after_lost_hold(frame):
-            nonlocal calls
-            calls += 1
-            if calls >= 7:
+            if connection.krpc.completed_ticks == 5:
                 connection.space_center._ut += 0.02
             return (0.0, 0.0, 1.0)
 
@@ -716,6 +720,54 @@ class StepSequencingTests(unittest.TestCase):
         self.assertEqual(first.info["ut_end_s"], second.info["ut_start_s"])
         self.assertAlmostEqual(second.info["ut_end_s"] - first.info["ut_start_s"], 0.2)
 
+    def test_held_episode_start_matches_first_tick_and_excludes_uncontrolled_fuel_and_time(self):
+        env, conn = self.make_env(nominal=True)
+        vessel = conn.space_center.active_vessel
+        conn.space_center.load = lambda name: setattr(conn.krpc, "game_state_loads", 2)
+        reset_obs, reset = env.reset(save_name="base")
+        conn.space_center._ut += 0.2
+        vessel.surface_altitude += 3.0
+        vessel.resources.all[0].amount -= 1.0
+        with self.assertRaises(TickError):
+            env.observe_episode_start()
+        with env.control_session():
+            obs, ut, contact = env.observe_episode_start()
+            self.assertAlmostEqual(ut, reset.ut_s + 0.2)
+            self.assertAlmostEqual(obs.position_m[2], reset_obs.position_m[2] + 3.0)
+            self.assertEqual(obs.main_engine_fuel, reset_obs.main_engine_fuel - 5.0)
+            self.assertFalse(contact)
+            result = env.step(Action())
+            self.assertEqual(ut, result.info["episode_started_ut_s"])
+            self.assertEqual(ut, result.info["ut_start_s"])
+            self.assertEqual(obs.position_m, result.info["tick_samples"][0]["position_m"])
+            self.assertEqual(result.info["main_fuel_used_kg"], 0.0)
+            self.assertAlmostEqual(result.info["episode_time_s"], result.info["dt_s"])
+            with self.assertRaises(ResetError):
+                env.observe_episode_start()
+
+    def test_held_episode_start_requires_fresh_reset_and_rejects_intervening_events(self):
+        env, _ = self.make_env()
+        with env.control_session(), self.assertRaises(ResetError):
+            env.observe_episode_start()
+        for scenario in ("step", "part_loss", "touchdown", "fuel_exhausted", "active vessel"):
+            with self.subTest(scenario=scenario):
+                env, conn = self.make_env(nominal=True)
+                conn.space_center.load = lambda name: setattr(conn.krpc, "game_state_loads", 2)
+                env.reset(save_name="base")
+                vessel = conn.space_center.active_vessel
+                if scenario == "step":
+                    env.step(Action())
+                elif scenario == "part_loss":
+                    vessel.parts.all.pop()
+                elif scenario == "touchdown":
+                    vessel.situation = _EnumValue("landed")
+                elif scenario == "fuel_exhausted":
+                    vessel.resources.all[0].amount = 0.0
+                else:
+                    conn.space_center.active_vessel = _FakeVessel()
+                with env.control_session(), self.assertRaises(ResetError):
+                    env.observe_episode_start()
+
     def test_control_session_releases_after_client_exception_and_can_be_reused(self):
         env, connection = self.make_env(nominal=True)
         with self.assertRaisesRegex(ValueError, "invalid policy output"):
@@ -745,12 +797,8 @@ class StepSequencingTests(unittest.TestCase):
     def test_step_releases_tick_when_observation_fails(self):
         env, connection = self.make_env()
 
-        calls = 0
-
         def fail(frame):
-            nonlocal calls
-            calls += 1
-            if calls >= 7:
+            if connection.krpc.completed_ticks == 5:
                 raise RuntimeError("telemetry failure")
             return (0.0, 0.0, 1.0)
 
@@ -840,6 +888,8 @@ class StepSequencingTests(unittest.TestCase):
         self.assertTrue(result.info["vessel_destroyed"])
         self.assertTrue(result.info["observation_stale"])
         self.assertIs(result.observation, first.observation)
+        self.assertAlmostEqual(result.info["dt_s"], 0.02)
+        self.assertTrue(result.info["damage_detected"])
         env.close()
 
     def test_step_can_advance_one_tick_for_adapter_profile(self):
@@ -858,6 +908,158 @@ class StepSequencingTests(unittest.TestCase):
         self.assertEqual(connection.krpc.calls, [])
         env.close()
 
+    def test_clearance_uses_tuple_or_object_leg_box_and_projects_tilt(self):
+        env, conn = self.make_env()
+        vessel = conn.space_center.active_vessel
+        for box in (((-1., -2., -1.), (1., 3., 1.)), SimpleNamespace(min=(-1., -2., -1.))):
+            with self.subTest(box=box):
+                vessel.parts.legs[0].part = SimpleNamespace(bounding_box=lambda frame: box)
+                self.assertAlmostEqual(env._contact_clearance_offset(vessel), 2.0)
+                self.assertAlmostEqual(env._contact_clearance_offset(vessel, math.pi / 3), 1.0)
+                self.assertAlmostEqual(env._contact_clearance_offset(vessel, math.pi), 0.0)
+                vessel.surface_altitude = 10.0
+                self.assertAlmostEqual(env.observe().position_m[2], 8.0)
+                with patch.object(env, "_tilt_deg", return_value=60.0):
+                    self.assertAlmostEqual(env.observe().position_m[2], 9.0)
+
+    def test_benchmark_corrects_requested_clearance_from_leg_height(self):
+        from scripts import benchmark_reset
+        desire = {"clearance_m": 100., "position_m": (0., 0., 100.), "velocity_m_s": (0., 0., 0.)}
+        def measured(clearance):
+            return {"elapsed_s": 0., "observed": {"position_m": (0., 0., clearance),
+                    "surface_altitude_m": clearance + 4., "velocity_m_s": (0., 0., 0.)}}
+        with patch.object(benchmark_reset, "apply_state", side_effect=[measured(96.), measured(100.)]) as apply:
+            result = benchmark_reset.corrected_apply(None, desire)
+        self.assertEqual([c.kwargs["altitude_offset"] for c in apply.call_args_list], [30., 34.])
+        self.assertEqual(result["error"]["position_error_m"][2], 0.0)
+
+    def test_damage_and_debris_are_physical_crashes(self):
+        changes = {
+            "part_loss": lambda v: v.parts.all.pop(),
+            "leg_loss": lambda v: v.parts.legs.pop(),
+            "debris": lambda v: setattr(v, "type", _EnumValue("debris")),
+            "vessel_destroyed": lambda v: setattr(v, "vessel_destroyed", True),
+        }
+        for reason, change in changes.items():
+            with self.subTest(reason=reason):
+                env, conn = self.make_env(nominal=True, horizon_s=0.02)
+                vessel = conn.space_center.active_vessel
+                def damage(tick):
+                    change(vessel)
+                    vessel.surface_altitude = 2500.
+                    vessel.resources.all[0].amount = 0.
+                conn.krpc.after_tick = damage
+                result = env.step(Action())
+                self.assertTrue(result.terminated)
+                self.assertFalse(result.truncated)
+                self.assertEqual(result.info["status"], "crash")
+                self.assertTrue(result.info["damage_detected"])
+                self.assertEqual(result.info["damage_reason"], reason)
+                self.assertTrue(result.info["in_target"])
+                self.assertFalse(result.info["safe_in_target"])
+
+    def test_transport_failure_is_distinct_from_confirmed_debris(self):
+        env, conn = self.make_env()
+        env.step(Action())
+        vessel = conn.space_center.active_vessel
+        conn.krpc.after_tick = lambda t: setattr(vessel, "type", _EnumValue("debris"))
+        physical = env.step(Action())
+        self.assertEqual(physical.info["damage_reason"], "debris")
+        self.assertTrue(physical.terminated)
+
+        for failure in (KSPConnectionError("connection lost"), ConnectionResetError("peer reset"),
+                        EOFError("peer closed")):
+            with self.subTest(failure=type(failure).__name__):
+                env, conn = self.make_env()
+                env.step(Action())
+                with patch.object(conn.krpc, "next_tick", side_effect=failure):
+                    with self.assertRaises(KSPConnectionError) as caught:
+                        env.step(Action())
+                self.assertTrue(caught.exception.tick_samples)
+                self.assertFalse(env._episode.done)
+
+    def test_reward_flag_and_initial_damage_transition(self):
+        base, conn = self.make_env()
+        base.config.raw["reward"] = {"enabled": False, "crash_cost": 70.}
+        env = KSPEnv(base.config, connection=conn, enable_reward=True)
+        conn.space_center.load = lambda name: setattr(conn.krpc, "game_state_loads", 2)
+        conn.space_center.active_vessel.parts.legs[0].state = _EnumValue("broken")
+        env.reset(save_name="damaged")
+        result = env.step(Action())
+        self.assertEqual(result.info["dt_s"], 0.)
+        self.assertEqual(result.reward, -70.)
+        self.assertFalse(result.info["action_applied"])
+        self.assertEqual(result.info["damage_reason"], "broken_leg")
+        self.assertTrue(result.terminated)
+        self.assertTrue(result.info["in_target"])
+        self.assertFalse(result.info["is_success"])
+        self.assertEqual(result.info["rcs_fuel_used_kg"], 0.)
+        with self.assertRaises(EpisodeDoneError):
+            env.step(Action())
+
+    def test_bounds_then_fuel_then_deadline(self):
+        for case, expected in (("horizontal", "out_of_bounds"), ("vertical", "out_of_bounds"),
+                               ("fuel", "fuel_exhausted"), ("fuel_above_residue", "timeout")):
+            with self.subTest(case=case):
+                env, conn = self.make_env(nominal=True, horizon_s=0.02)
+                env.config.raw["bounds"] = {"max_horizontal_distance": 9., "max_altitude": 6.}
+                vessel = conn.space_center.active_vessel
+                def cross(tick):
+                    vessel.resources.all[0].amount = (2e-6 if case == "fuel_above_residue" else 1e-6) / 5.0
+                    if case == "horizontal":
+                        vessel.position = lambda frame: (5., 7., 8.)
+                    if case == "vertical":
+                        vessel.surface_altitude = 6.01
+                conn.krpc.after_tick = cross
+                result = env.step(Action())
+                self.assertEqual(result.info["status"], expected)
+                self.assertEqual(result.truncated, expected != "fuel_exhausted")
+                self.assertEqual(result.terminated, expected == "fuel_exhausted")
+                self.assertEqual(result.info["in_target"], case != "horizontal")
+
+    def test_reward_tracks_both_propellants(self):
+        base, conn = self.make_env(nominal=True, horizon_s=0.04)
+        base.config.raw["reward"] = {}
+        env = KSPEnv(base.config, connection=conn)
+        vessel = conn.space_center.active_vessel
+        mono = SimpleNamespace(name="MonoPropellant", amount=4., density=4.)
+        vessel.resources.all.append(mono)
+        def burn(tick):
+            vessel.resources.all[0].amount -= .03
+            mono.amount -= .02
+        conn.krpc.after_tick = burn
+        for step in (1, 2):
+            result = env.step_tick(Action())
+            info = result.info
+            self.assertEqual(info["reward_version"], "mun_lander_v1")
+            self.assertTrue(info["reward_defined"])
+            self.assertAlmostEqual(info["step_rcs_fuel_used_kg"], .08)
+            self.assertAlmostEqual(info["step_main_fuel_used_kg"], .15)
+            self.assertAlmostEqual(info["main_fuel_used_kg"], .15 * step)
+            self.assertAlmostEqual(info["rcs_fuel_used_kg"], .08 * step)
+            self.assertAlmostEqual(info["total_fuel_used_kg"], .23 * step)
+            self.assertAlmostEqual(info["reward_terms"]["main_fuel"], -.015)
+            self.assertAlmostEqual(info["reward_terms"]["rcs_fuel"], -.08)
+            self.assertAlmostEqual(result.reward, sum(info["reward_terms"].values()))
+        self.assertEqual(result.info["status"], "timeout")
+
+    @unittest.skipUnless(importlib.util.find_spec("mun_lander"), "requires the simulator reference reward")
+    def test_reward_matches_simulator_terms(self):
+        from mun_lander import SimConfig
+        from mun_lander.reward import compute_reward
+        from mun_lander.state import LanderState
+        from ksp_env.reward import RewardWeights, compute_ksp_reward
+
+        sample = Observation((2., -3., 6.), (1., -3., -2.), (.3, .2, -.1, .7), (1.,0.,0.), 3.)
+        state = LanderState(sample.position_m, sample.velocity_m_s, sample.attitude_quaternion_wxyz,
+                            sample.angular_velocity_rad_s, sample.main_engine_fuel)
+        for status in ("flying", "stabilizing", "crash", "safe_landing", "out_of_bounds", "fuel_exhausted", "timeout"):
+            r, terms = compute_ksp_reward(sample, 1., .2, .03, status, RewardWeights())
+            ref = compute_reward(state, 1., .2, .03, status, SimConfig())
+            self.assertAlmostEqual(r, sum(ref.values()), places=7)
+            for name in ref:
+                self.assertAlmostEqual(terms[name], ref[name], places=7)
+
     def test_tilt_uses_body_z_axis(self):
         self.assertAlmostEqual(KSPEnv._tilt_deg((0.0, 0.0, 0.0, 1.0)), 0.0)
         half = math.sqrt(0.5)
@@ -867,7 +1069,17 @@ class StepSequencingTests(unittest.TestCase):
     def test_create_initial_save_bypasses_can_save(self):
         env, connection = self.make_env()
         connection.space_center.can_save = False
-        with tempfile.TemporaryDirectory() as directory:
+        restored = _FakeVessel()
+        restored.name = "reloaded lander"
+        restored.surface_altitude = 77.5
+
+        def finish_load(_delay):
+            self.assertEqual(connection.space_center.game_state_loads, 2)
+            connection.space_center.active_vessel = restored
+            connection.krpc.game_state_loads += 1
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("ksp_env.env.time.sleep", side_effect=finish_load)):
             connection.space_center.save_dir = Path(directory)
             info = env.create_initial_save(
                 "snapshot",
@@ -888,7 +1100,8 @@ class StepSequencingTests(unittest.TestCase):
                 hashlib.sha256(Path(info.save_path).read_bytes()).hexdigest(),
             )
             self.assertEqual(info.requested["body_z_direction"], [0.0, 0.0, 1.0])
-            self.assertIsNotNone(info.observed)
+            self.assertEqual(info.vessel_name, "reloaded lander")
+            self.assertEqual(info.observed["position_m"][2], 77.5)
         env.close()
 
     def test_create_initial_save_refuses_existing_path(self):
@@ -936,11 +1149,29 @@ class StepSequencingTests(unittest.TestCase):
         connection.space_center.load = load
         observation, info = env.reset(save_name="test-save")
         self.assertEqual(info.save_name, "test-save")
+        self.assertEqual(env.last_reset_save_name, "test-save")
         self.assertEqual(info.scene, "flight")
         self.assertEqual(info.game_state_loads, 2)
         self.assertEqual(info.mode, "named_save")
         self.assertEqual(observation.main_engine_fuel, 60.0)
         env.close()
+
+    def test_apollo_profile_rejects_wrong_vessel_or_body_before_writing_controls(self):
+        from scripts.run_ksp_episode import apollo_profile
+        config, asset = apollo_profile()
+        for name, body in ((asset["vessel_name"], "Kerbin"), ("other vessel", "Mun")):
+            with self.subTest(name=name, body=body):
+                conn = _FakeConnection()
+                conn.space_center.load = lambda save_name: setattr(conn.krpc, "game_state_loads", 2)
+                vessel = conn.space_center.active_vessel
+                vessel.name = name
+                vessel.orbit.body.name = body
+                env = KSPEnv(config, connection=conn)
+                with patch.object(env, "_neutralize_controls") as neutralize:
+                    with self.assertRaisesRegex(ResetError, "expected"):
+                        env.reset(save_name=asset["save_name"])
+                    neutralize.assert_not_called()
+                env.close()
 
     def test_reset_applies_runtime_initial_state_after_loading_base(self):
         env, connection = self.make_env()
@@ -965,7 +1196,7 @@ class StepSequencingTests(unittest.TestCase):
         self.assertEqual(observation.position_m, (1.0, 2.0, 100.0))
         self.assertEqual(observation.velocity_m_s, (0.5, -0.5, -5.0))
         for actual, expected in zip(
-            observation.angular_velocity_rad_s, (0.03, -0.02, -0.01), strict=True
+            observation.angular_velocity_rad_s, state.angular_velocity_rad_s, strict=True
         ):
             self.assertAlmostEqual(actual, expected)
         self.assertEqual(
@@ -985,8 +1216,9 @@ class StepSequencingTests(unittest.TestCase):
         ):
             self.assertAlmostEqual(actual, expected)
         self.assertEqual(connection.debug.calls[2][2], 30.0)
+        self.assertEqual(connection.debug.angular_velocity_frame, "non_rotating")
         for actual, expected in zip(
-            connection.debug.calls[3][1], (-0.03, 0.01, 0.02), strict=True
+            connection.debug.calls[3][1], (-0.01, -0.03, 0.02), strict=True
         ):
             self.assertAlmostEqual(actual, expected)
         env.close()

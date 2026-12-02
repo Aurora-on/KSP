@@ -155,6 +155,15 @@ def transform_body_angular_velocity(
     return tuple(determinant * component for component in transformed)
 
 
+def inverse_transform_body_angular_velocity(
+    task_body_rate: Vector3,
+    *,
+    body_to_task: Matrix3 = DEFAULT_BODY_TO_TASK,
+) -> Vector3:
+    """Undo the axial-vector mapping using the transpose of the orthogonal basis."""
+    return transform_body_angular_velocity(task_body_rate, body_to_task=matrix_transpose(body_to_task))
+
+
 def transform_body_vector(
     vector: Sequence[float],
     *,

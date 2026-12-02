@@ -1,24 +1,23 @@
 """Gymnasium adapter for the live KSP environment.
 
 The wrapper exposes the shared 14-wide observation and the simulator's action
-ordering ``[throttle, rcs_x, rcs_y, rcs_z]``.  KSP itself has no task reward
-yet, so the default reward is zero and ``info["reward_defined"]`` is false.
+ordering ``[throttle, rcs_x, rcs_y, rcs_z]``.  When the task reward is disabled, Gym returns
+zero with ``info["reward_defined"]`` false.
 Pass ``reward_fn`` to supply an explicit reward without hiding it in the
 environment.
 """
 
 from __future__ import annotations
 
-import dataclasses
-import math
 from collections.abc import Callable, Mapping
 from typing import Any
 
 import gymnasium as gym
 import numpy as np
 
-from .contracts import Action, EnvConfig, ResetInfo, StepResult
+from .contracts import EnvConfig, StepResult
 from .env import KSPEnv
+from .gym_bridge import KSPVectorEnv
 from .initial_states import InitialState
 
 
@@ -50,6 +49,7 @@ class KSPGymEnv(gym.Env):
         config: Any = None,
         reward_fn: RewardFunction | None = None,
         clip_action: bool = True,
+        require_initial_envelope: bool = False,
     ) -> None:
         super().__init__()
         if env is None:
@@ -65,6 +65,7 @@ class KSPGymEnv(gym.Env):
         self.env = env
         self.reward_fn = reward_fn
         self.clip_action = bool(clip_action)
+        self._bridge = KSPVectorEnv(env, clip_action=self.clip_action, require_initial_envelope=require_initial_envelope)
         self.action_space = gym.spaces.Box(
             low=np.array([0.0, -1.0, -1.0, -1.0], dtype=np.float32),
             high=np.ones(4, dtype=np.float32),
@@ -78,7 +79,6 @@ class KSPGymEnv(gym.Env):
         high[6:10] = 1.0
         low[13] = 0.0
         self.observation_space = gym.spaces.Box(low=low, high=high, dtype=np.float32)
-        self._last_reset: ResetInfo | None = None
 
     @property
     def config(self) -> Any:
@@ -104,62 +104,22 @@ class KSPGymEnv(gym.Env):
             raise ValueError(f"unknown reset options: {sorted(unknown)}")
         if "initial_state" in values and isinstance(values["initial_state"], Mapping):
             values["initial_state"] = InitialState(**values["initial_state"])
-        save_name = values.get("save_name")
-        initial_state = values.get("initial_state")
-        timeout_s = values.get("timeout_s", 30.0)
-        observation, info = self.env.reset(
-            save_name=save_name,
-            initial_state=initial_state,
-            timeout_s=timeout_s,
-        )
-        self._last_reset = info
-        return self._vector(observation), self._reset_info(info)
+        vector, info = self._bridge.reset(**values)
+        return np.asarray(vector, dtype=np.float32), info
 
     def step(
         self, action: np.ndarray | tuple[float, ...] | list[float]
     ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
-        raw = np.asarray(action, dtype=np.float64)
-        if raw.shape != (4,):
-            raise ValueError(f"action must have shape (4,), got {raw.shape}")
-        if not np.isfinite(raw).all():
-            raise ValueError("action must contain finite values")
-        clipped = (
-            np.clip(raw, self.action_space.low, self.action_space.high)
-            if self.clip_action
-            else raw
-        )
-        was_clipped = not np.array_equal(raw, clipped)
-        ksp_action = Action.from_simulator_vector(
-            tuple(float(value) for value in clipped)
-        )
-        result = self.env.step(ksp_action)
+        result = self._bridge.step_result(action, reward_fn=self.reward_fn)
         info = dict(result.info)
-        info["applied_action"] = clipped.astype(np.float32, copy=False)
-        info["action_clipped"] = was_clipped
-        reward_defined = self.reward_fn is not None or result.reward is not None
-        reward = (
-            float(self.reward_fn(result))
-            if self.reward_fn is not None
-            else (0.0 if result.reward is None else float(result.reward))
-        )
-        if not math.isfinite(reward):
-            raise ValueError("reward_fn returned a non-finite reward")
-        info["reward_defined"] = reward_defined
+        info["applied_action"] = np.asarray(info["applied_action"], dtype=np.float32)
         return (
-            self._vector(result.observation),
-            reward,
+            np.asarray(result.observation.as_vector(), dtype=np.float32),
+            0.0 if result.reward is None else float(result.reward),
             bool(result.terminated),
             bool(result.truncated),
             info,
         )
 
     def close(self) -> None:
-        self.env.close()
-
-    @staticmethod
-    def _vector(observation: Any) -> np.ndarray:
-        return np.asarray(observation.as_vector(), dtype=np.float32)
-
-    @staticmethod
-    def _reset_info(info: ResetInfo) -> dict[str, Any]:
-        return dataclasses.asdict(info)
+        self._bridge.close()

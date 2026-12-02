@@ -12,7 +12,7 @@ throughput measurement. Only the compact summary is written; raw trajectories
 stay in the gitignored `artifacts/`.
 
 `--check` writes nothing. It verifies the recorded source hashes and, when the
-recorded NumPy version matches the running one, regenerates the start manifests
+recorded NumPy version, OS and CPU architecture match the running stack, regenerates the start manifests
 from their recorded seed/count/split and compares their hashes. This summary is
 source-domain engineering evidence, not a KSP transfer or learning result.
 """
@@ -110,6 +110,8 @@ def build(config, nominal_count=None):
         "scope": "Source simulator pilot; no KSP alignment or learned policy results",
         "stability_window_s": config.landing.stability_time,
         "environment": {"python": platform.python_version(),
+                        "system": platform.system(),
+                        "machine": platform.machine(),
                         "numpy": np.__version__,
                         "gymnasium": gymnasium.__version__},
         "nominal_config": config.to_dict(),
@@ -133,7 +135,7 @@ def build(config, nominal_count=None):
 
 
 def check(path):
-    """Return a list of problems; regenerate manifests only if NumPy matches."""
+    """Verify source hashes and regenerate bitwise manifests on the recorded stack."""
     summary = json.loads(path.read_text(encoding="utf-8"))
     problems = []
     if summary.get("schema_version") != 2:
@@ -149,9 +151,12 @@ def check(path):
     if summary["stability_window_s"] != config.landing.stability_time:
         problems.append("stability_window_s disagrees with nominal_config")
     environment = summary.get("environment", {})
-    if environment.get("numpy") != np.__version__:
-        print(f"note: start-manifest hashes not checked; NumPy {np.__version__} "
-              f"differs from recorded {environment.get('numpy')}", file=sys.stderr)
+    # Different libm implementations can round the same sampled attitude a few
+    # ulps apart. Older schema-2 summaries recorded only the NumPy version.
+    stack = {"numpy": np.__version__, "system": platform.system(), "machine": platform.machine()}
+    if any(environment.get(key, value) != value for key, value in stack.items()):
+        print(f"note: exact start-manifest hashes require the recorded numerical stack {environment}; "
+              f"running {stack}", file=sys.stderr)
         return problems
     for key, spec in summary["starts"].items():
         manifest = generate_initial_states(config, spec["count"], spec["root_seed"], spec["split"])
