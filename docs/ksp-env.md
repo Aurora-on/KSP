@@ -171,30 +171,37 @@ landing error and touchdown speed. This intentionally crashes the base craft;
 the base is reloaded and paused afterwards. It exercises contact semantics,
 not a safe landing.
 
-The raw 0.02 s trace shows that `Vessel.situation` and `Leg.is_grounded` are
-post-physics KSP signals: they can remain airborne through the first clearance
-crossing and switch after the collision has reversed the velocity. kRPC 0.7.0
-passes those KSP values through directly, so the lag is not a transport cache.
-The 14-wide observation still clamps contact-patch clearance to zero, but the
-episode detector now retains the unclamped
-`Flight.surface_altitude - contact_offset` value, triggers on its first
-non-positive sample, and records the last airborne sample as the pre-impact
-state. Situation and leg grounding are confirmation, not the primary trigger.
+The raw 0.02 s free-fall trace shows that `Vessel.situation` and
+`Leg.is_grounded` are post-physics KSP signals: they can remain airborne through
+the first clearance crossing and switch after the collision has reversed the
+velocity. kRPC 0.7.0 passes those KSP values through directly, so the lag is not
+a transport cache. The 14-wide observation still clamps contact-patch clearance
+to zero, but the episode detector retains the unclamped
+`Flight.surface_altitude - contact_offset` value. Contact is triggered by
+whichever leads: the first non-positive clearance sample, a landed/splashed
+situation, or a grounded leg. A low-speed scripted landing showed the
+grounded-leg signal leading the clearance crossing by `0.96 s`; the last
+airborne sample remains the pre-impact state.
 
 ## Task-profile episode probe
 
 `scripts/probe_task_episode.py` runs the frozen task profile end to end without
 simulator physics. It records reset metadata, every 10 Hz step's measured UT
-delta and tick count, clearance, fuel, status and terminal flags. `--execute`
-is required; `--policy zero` is the mechanical baseline and `--policy scripted`
-uses the simulator's external `ScriptedController` as a test policy, not an
-autopilot inside the environment.
+delta, wall time and tick count, clearance, fuel, status and terminal flags.
+`--record-ticks` retains raw per-tick telemetry; `--replay-dir` writes a local
+agent-compatible `replay.npz` plus JSONL trace. Replays are marked
+`source=ksp`, `split=adapter_calibration`, `reward_defined=false` and are not
+training data. `--execute` is required; `--policy zero` is the mechanical
+baseline and `--policy scripted` uses the simulator's external
+`ScriptedController` as a test policy, not an autopilot inside the environment.
+`scripts/analyze_contact.py` summarizes contact offset, grounding/landed lag,
+rebound and recontact from a report with tick samples.
 
 ```sh
 .venv/bin/python scripts/probe_task_episode.py --execute   --policy zero --output reports/task-episode-zero.json
 .venv/bin/python scripts/probe_task_episode.py --execute   --policy scripted --output reports/task-episode-scripted.json
   # Fixed low-altitude fixture:
-  .venv/bin/python scripts/probe_task_episode.py --execute   --base-save "Mun landing-apollo-low-20m-probe"   --restore-save "Mun landing-apollo-candidate-140p5-100m-legs"   --policy scripted --output reports/task-episode-low-snapshot.json
+  .venv/bin/python scripts/probe_task_episode.py --execute   --base-save "Mun landing-apollo-low-20m-probe"   --restore-save "Mun landing-apollo-candidate-140p5-100m-legs"   --policy scripted --record-ticks   --replay-dir reports/ksp-replay-low   --output reports/task-episode-low-snapshot.json
 ```
 
 The script reloads the Apollo base and leaves the game paused after each run.
@@ -446,10 +453,11 @@ action applied and releases the tick at the end of the interval. Game time can
 then advance before the next call. Record that gap separately when inspecting
 standalone traces.
 
-The adapter also keeps provisional episode state. It evaluates contact from
-the unclamped contact-patch clearance crossing in the per-tick samples, with
-`Vessel.situation` (`landed` or `splashed`) and grounded legs as confirmation.
-The first touchdown is scored on the last airborne pre-impact sample. KSP's
+The adapter also keeps provisional episode state. Contact is true when the
+unclamped contact-patch clearance crosses zero or `Vessel.situation`
+(`landed` or `splashed`) or grounded legs indicate contact, whichever occurs
+first. At low speed, grounded-leg/landed flags can lead the clearance crossing;
+the first touchdown still uses the last airborne pre-impact sample. KSP's
 post-contact collision/suspension transients do not reclassify it; later
 recontacts are recorded, and the stable window still requires continuous
 contact. The first touchdown records pre-impact speed, tilt and angular speed,

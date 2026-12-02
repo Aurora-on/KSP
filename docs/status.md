@@ -53,21 +53,31 @@ task contract, decision log or validation record. Follow the
   `damage_reason`. A live `55.23 m/s` impact reduced the vessel from 46 to 9
   parts; lower-energy crashes kept all 46 parts. Task semantics are in
   [task-spec.md](task-spec.md).
+- Contact calibration now measures a deployed-leg offset of `1.236–1.317 m`.
+  In a low-speed scripted landing, grounded legs/`landed` led the unclamped
+  clearance crossing by `0.96 s`; in a `19.76 m/s` crash they lagged by
+  `0.04/0.06 s`. Raw safe and crash replay archives plus tick traces are
+  local calibration data.
+- Current wall-clock cost: `env.step` mean `0.141 s` per `0.1 s` task step;
+  base/fixed save loads mean `12.47/12.34 s`; corrected in-memory reset
+  `26.05 s`. These are adapter measurements, not training results.
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent
   one-tick main-engine command delay; free-fall contact status agrees. The
-  detector now uses the unclamped clearance crossing and retains the last
-  airborne sample, which removed the observed `3 m/s` post-impact touchdown
-  events. Scripted safe landing is now verified from the base and a fixed low
-  snapshot; damage integrity is recorded and reward integration remains open.
-  Agent training is not yet wired to KSP.
+  detector now uses the first of clearance crossing, grounded legs or a
+  landed/splashed situation and retains the last airborne sample, which removed
+  the observed `3 m/s` post-impact touchdown events. Scripted safe landing is
+  now verified from the base and a fixed low snapshot; damage integrity is
+  recorded and reward integration remains open. Agent training is not yet
+  wired to KSP.
 - KSP-specific adapter behavior: [ksp-env.md](ksp-env.md)
 - Measurements and evidence: [validation.md](validation.md)
 
 ## Open blockers
 
-- Final Apollo-like KSP contact calibration: leg offset, landing-leg
-  contact/telemetry and repeatable fixed-bank verification. Craft, save and
+- Final Apollo-like KSP contact calibration: measured deployed-leg offset
+  `1.236–1.317 m` and low-speed grounded-leg lead `0.96 s`; leg/terrain
+  thresholds and repeatable fixed-bank verification remain. Craft, save and
   loaded-part hashes are recorded. The simulator parameters are recorded in
   `simulator/configs/apollo.json`.
 - Action-axis convention is measured; per-craft actuator gains and throttle

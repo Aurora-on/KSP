@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 try:
@@ -51,6 +52,7 @@ class TaskEpisodeProbeTests(unittest.TestCase):
                 "clearance_m": 1.0,
                 "speed_m_s": 0.5,
                 "main_engine_fuel_kg": 90.0,
+                "wall_time_s": 0.2,
             },
             {
                 "ut_delta_s": 0.1,
@@ -58,15 +60,42 @@ class TaskEpisodeProbeTests(unittest.TestCase):
                 "clearance_m": 0.0,
                 "speed_m_s": 0.2,
                 "main_engine_fuel_kg": 80.0,
+                "wall_time_s": 0.4,
             },
         ]
         summary = PROBE._summary(records, {"status": "crash"})
         self.assertEqual(summary["steps"], 2)
         self.assertAlmostEqual(summary["ut_delta_s"]["mean"], 0.1)
         self.assertEqual(summary["physics_ticks"]["total"], 10)
+        self.assertAlmostEqual(summary["wall_time_s"]["mean"], 0.3)
+        self.assertAlmostEqual(summary["wall_time_s"]["total"], 0.6)
         self.assertEqual(summary["final_clearance_m"], 0.0)
         self.assertEqual(summary["final_main_engine_fuel_kg"], 80.0)
         self.assertEqual(summary["terminal"]["status"], "crash")
+
+    def test_replay_writer_round_trips_agent_arrays(self):
+        if importlib.util.find_spec("mun_agent.replay") is None:
+            self.skipTest("mun_agent replay reader unavailable")
+        from mun_agent.replay import Replay
+
+        observations = [[0.0] * 14, [0.0] * 13 + [10.0]]
+        with TemporaryDirectory() as directory:
+            result = PROBE._write_replay(
+                Path(directory),
+                observations=observations,
+                actions=[[0.0, 0.0, 0.0, 0.0]],
+                rewards=[0.0],
+                terminated=[True],
+                truncated=[False],
+                durations=[0.1],
+                trace_records=[{"step": 0}],
+                metadata={"base_save": "test"},
+            )
+            replay = Replay.load(result["replay"])
+            self.assertEqual(len(replay.episodes), 1)
+            self.assertEqual(len(replay.episodes[0]), 1)
+            self.assertTrue(replay.episodes[0].terminated[-1])
+            self.assertEqual(result["steps"], 1)
 
 
 if __name__ == "__main__":

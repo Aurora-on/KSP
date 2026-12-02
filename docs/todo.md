@@ -45,8 +45,8 @@ KSP 数值来自 2026-11-30 的可逆控制探针，用于候选比较，不是�
 - [x] **实现临时回合判定**。基于 unclamped clearance 穿零的触地、最后一个 airborne 样本、稳定窗口、坠毁、超时和燃料耗尽已实现；`Vessel.situation` 和 grounded legs 作为确认。part count / leg count 减少、broken leg 和 destroyed 已作为 `damage_reason` 触发 crash；live 安全触地标定仍待完成。基础设施错误单独记录。状态名和 `info` 字段与模拟器一致。
 - [ ] **奖励与 Gymnasium 封装**：输出与模拟器相同的 14 维观测、4 维动作和奖励项。
 - [ ] **脚本控制器在 KSP 上按冻结的任务完成着陆**（[开发顺序](roadmap.md) 第 2 步的验收条件）。当前 base、固定低空 snapshot、seed-33 二十状态 runtime bank 和五状态 fixed regression bank 已通过 scripted 测试，但样本规模仍不足以作为正式任务验收。
-- [ ] **采集转移数据**：按智能体的回放格式记录，划分并计算哈希；留出一份供模拟器校准和世界模型检验使用。
-- [ ] **测量 reset 和每步的墙钟成本**，用于确定 KSP 交互预算。
+- [ ] **采集转移数据**：按智能体的回放格式记录，划分并计算哈希；留出一份供模拟器校准和世界模型检验使用。已生成 safe/crash 两条本地 `replay.npz` + JSONL trace（`split=adapter_calibration`、`reward_defined=false`），尚未划分正式数据集。
+- [x] **测量 reset 和每步的墙钟成本**，用于确定 KSP 交互预算。当前 `env.step` 均值 `0.141 s` / `0.1 s` task step；base/fixed save load 均值 `12.47/12.34 s`；corrected in-memory reset `26.05 s`。
 - [ ] 以上检查通过后填写 `configs/mun_landing.toml`，并把三个 ready 标记改为 true。
 
 ## 模拟器组

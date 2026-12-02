@@ -222,6 +222,73 @@ The relationship between KSP's craft crash-damage settings and the task
 contract is not yet measured; these probes only record observed structural
 loss.
 
+## 2026-12-02 — Contact calibration, replay capture and wall-clock cost
+
+A low-altitude scripted episode was run with tick sampling and replay capture:
+
+```sh
+.venv/bin/python scripts/probe_task_episode.py --execute \
+  --base-save "Mun landing-apollo-low-20m-probe" \
+  --restore-save "Mun landing-apollo-candidate-140p5-100m-legs" \
+  --policy scripted --record-ticks \
+  --replay-dir reports/ksp-replay-low \
+  --output reports/ksp-contact-low.json
+.venv/bin/python scripts/analyze_contact.py reports/ksp-contact-low.json \
+  --output reports/ksp-contact-low-analysis.json
+.venv/bin/python scripts/probe_task_episode.py --execute --policy zero \
+  --record-ticks --replay-dir reports/ksp-replay-crash \
+  --output reports/ksp-contact-crash.json
+```
+
+The episode used `149` steps, `0.100 s` UT and five physics ticks per step,
+and reached `safe_landing` at `14.92 s`. The measured leg contact offset was
+`1.236–1.317 m` (mean `1.297 m`; near first touch `1.298–1.317 m`). The first
+grounded leg and `landed` situation appeared at `428.88 s`, while the first
+non-positive unclamped clearance appeared at `429.84 s`; grounded leg contact
+therefore led the clearance crossing by `57` ticks (`0.96 s`). The last
+airborne sample was `0.418 m/s`, tilt `0.083°`, angular speed
+`0.0039 rad/s`. There were two later recontacts, a peak rebound clearance of
+`0.071 m`, four grounded legs, and no part loss or broken legs.
+
+A zero-action crash from the Apollo base produced `336` tick samples. Its
+contact offset ranged `1.141–1.317 m` (mean `1.303 m`); first clearance
+crossing was `-0.021 m` at `19.76 m/s`, with grounded leg after `2` ticks
+(`0.04 s`) and `landed` after `3` ticks (`0.06 s`). Part count stayed `46`.
+
+The same two episodes produced local raw replay archives:
+
+| Episode | Transitions | Observations | Replay SHA-256 | Trace |
+| --- | ---: | ---: | --- | --- |
+| low-altitude scripted safe | 149 | 150 | `1247c446459122b599e0036659fe06b84eb2e390f24bc4c55b951fd354dcba6f` | `reports/ksp-replay-low/trace.jsonl` |
+| base zero-action crash | 56 | 57 | `18d5ee7d176effe49cc6ba58c1a1061053961d54f97b37f46b59e0722b2d5f01` | `reports/ksp-replay-crash/trace.jsonl` |
+
+Both archives use `source=ksp`, `split=adapter_calibration`, `dt` measured
+per transition, and `reward_defined=false`; the NPZ reward is finite zero and
+is not a training reward. `Replay.load` accepted both archives.
+
+Wall-clock cost from the safe episode: `env.step` mean `0.141 s` per
+`0.1 s` task step (range `0.086–0.216 s`, total `20.998 s` for 149 steps).
+The reset took `12.67 s`. The crash episode measured `0.131 s` mean per step
+(total `7.330 s` for 56 steps) and `12.49 s` reset. A separate reset benchmark
+(`count=5`) measured:
+
+- base-save load: mean `12.468 s` (range `12.447–12.482 s`);
+- fixed regression save load: mean `12.337 s` (range `12.179–12.577 s`);
+- in-memory raw state apply: mean `6.515 s`;
+- in-memory corrected state apply: mean `26.046 s`.
+
+These are current-machine wall-clock measurements, not a real-time guarantee.
+The replay archives are adapter calibration records, not a training split. The
+reset benchmark command was:
+
+```sh
+.venv/bin/python scripts/benchmark_reset.py \
+  --config configs/mun_landing.toml \
+  --base-save "Mun landing-apollo-candidate-140p5-100m-legs" \
+  --bank-save "Mun landing-regression-140p5-33-00" \
+  --count 5 --output reports/ksp-wall-clock-reset.json
+```
+
 ## 2026-12-01 — Apollo simulator/KSP parity probe
 
 `scripts/probe_parity.py` was run three times against the Apollo-like base
@@ -326,7 +393,9 @@ first negative clearance and the last positive sample before it.
 This removes the observed touchdown-speed instability for the free-fall case,
 but it is still a crash test, not a task-grade safe-landing or damage
 validation. The free-fall probe intentionally crashes the base craft and
-restores the base and pause state afterwards.
+restores the base and pause state afterwards. A later low-speed scripted case
+showed grounded legs leading the clearance crossing; contact detection uses
+whichever signal leads.
 
 No KSP training or policy evaluation was run.
 
