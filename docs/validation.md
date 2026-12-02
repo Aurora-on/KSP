@@ -176,12 +176,51 @@ deployed legs. Running the external scripted policy twice from each save gave
 and angular speeds `0.00115–0.00801 rad/s`; the repeat stayed safe with
 landing errors `0.843–2.922 m`. Mean main fuel used was `70.75 kg` on the
 first run and `70.73 kg` on the repeat. The five save hashes above identify the
-local snapshots; the craft-file hash is still missing.
+local snapshots; the craft source and loaded-part fingerprint are recorded in
+the next section.
 
 These results cover a small fixed regression bank, not a formal evaluation
 split or a task-readiness acceptance. The runtime sample's 20/20 result still
-has a wide confidence bound, damage semantics remain unvalidated, and the
-readiness flags remain false.
+has a wide confidence bound, part-specific damage semantics remain unvalidated,
+and the readiness flags remain false.
+
+## 2026-12-02 — Damage detection and craft identity
+
+The episode state now records part count, leg count and broken legs from each
+tick sample. A conservative integrity check marks an episode `crash` when the
+part count or leg count decreases, a leg is broken, or KSP reports the vessel
+as destroyed. Damage that appears on the tick after an already-classified
+crash is still recorded. The first-touch pre-impact speed/tilt/angular rules
+are unchanged.
+
+A live damage case used a temporary `1 km` drop save created with
+`create_initial_save` (observed `953.04 m`, save SHA-256
+`9d8e167ca7a2f45cc390fc424212221b2b8b5c95c4eb18e9c92d6befc53c6ff3`).
+Zero-action free fall reached the surface at `55.23 m/s`; the next tick showed
+part count `46 -> 9`, leg count `4 -> 3`, and main fuel `1700 -> 600 kg`.
+The episode reported `status=crash`, `damage_detected=true`,
+`damage_reason=part_loss` and `vessel_destroyed=false`. A scripted landing from
+fixed regression save `00` still reported `damage_detected=false`.
+
+Two lower-energy crash probes did not destroy parts: the base drop at
+`19.73 m/s` and a `300 m` drop at `29.07 m/s` both kept part count `46` and
+leg count `4`, so the detector correctly stayed false. This is a KSP
+craft/settings measurement, not evidence that the touchdown is structurally
+safe; the task still classifies those touchdown speeds as `crash`.
+
+The local asset manifest now records the craft source and loaded structure:
+
+- `Apollo lander.craft` SHA-256:
+  `8a362c2363853e168c671927cc7873846751d190b5bcbb66b39d8724b974e3f8`;
+- base save SHA-256 remains
+  `82d5e9305db9005daedc2916e9efa5dd387b56db16fcc2ef15fd3cc9cfb54088`;
+- loaded vessel part count `46`, dry mass `2798.500 kg`, wet mass `4858.5 kg`;
+- part-name fingerprint SHA-256:
+  `d8c2d16dba78246363444ee23c058f6d91de5c9a734bc1ed0a34e09679370749`,
+  computed from sorted part names joined by newline.
+
+Damage thresholds, part-specific survival rules and the relationship between
+KSP's craft crash damage settings and the task contract remain open.
 
 ## 2026-12-01 — Apollo simulator/KSP parity probe
 

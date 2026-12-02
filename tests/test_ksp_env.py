@@ -593,10 +593,12 @@ class StepSequencingTests(unittest.TestCase):
             self.assertAlmostEqual(sample["angular_speed_rad_s"], 0.0)
         self.assertEqual(result.info["ut_end_s"], samples[-1]["ut_s"])
         self.assertIsNone(result.reward)
-        self.assertFalse(result.terminated)
+        self.assertTrue(result.terminated)
         self.assertFalse(result.truncated)
         self.assertTrue(result.info["episode_evaluated"])
-        self.assertEqual(result.info["status"], "flying")
+        self.assertEqual(result.info["status"], "crash")
+        self.assertTrue(result.info["damage_detected"])
+        self.assertEqual(result.info["damage_reason"], "part_loss")
 
     def test_variable_tick_lengths_use_actual_elapsed_ut(self):
         env, connection = self.make_env(nominal=True)

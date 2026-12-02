@@ -251,6 +251,9 @@ def main() -> int:
                     "touchdown": info.get("touchdown"),
                     "last_touchdown": info.get("last_touchdown"),
                     "situation": info.get("situation"),
+                    "part_count": info.get("part_count"),
+                    "leg_count": info.get("leg_count"),
+                    "broken_legs": info.get("broken_legs"),
                     "clearance_m": observation.position_m[2],
                     "speed_m_s": _norm(observation.velocity_m_s),
                     "vertical_speed_m_s": observation.velocity_m_s[2],
@@ -262,6 +265,8 @@ def main() -> int:
                     "terminated": result.terminated,
                     "truncated": result.truncated,
                     "vessel_destroyed": info.get("vessel_destroyed"),
+                    "damage_detected": info.get("damage_detected"),
+                    "damage_reason": info.get("damage_reason"),
                     "observation_stale": info.get("observation_stale"),
                 }
                 if args.record_ticks:
@@ -284,6 +289,9 @@ def main() -> int:
                         "safe_in_target": info.get("safe_in_target"),
                         "landing_error_m": info.get("landing_error_m"),
                         "touchdown": info.get("touchdown"),
+                        "vessel_destroyed": info.get("vessel_destroyed"),
+                        "damage_detected": info.get("damage_detected"),
+                        "damage_reason": info.get("damage_reason"),
                         "limit_reached": False,
                     }
                     break

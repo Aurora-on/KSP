@@ -40,6 +40,9 @@ def _sample(
     speed_m_s: float,
     situation: str = "sub_orbital",
     grounded_legs: int = 0,
+    part_count: int | None = None,
+    leg_count: int | None = None,
+    broken_legs: int = 0,
 ) -> ContactSample:
     return ContactSample(
         ut_s=ut_s,
@@ -54,6 +57,9 @@ def _sample(
         horizontal_error_m=0.0,
         main_engine_fuel=100.0,
         grounded_legs=grounded_legs,
+        part_count=part_count,
+        leg_count=leg_count,
+        broken_legs=broken_legs,
     )
 
 
@@ -182,6 +188,110 @@ class EpisodeContactTests(unittest.TestCase):
         self.assertFalse(episode.done)
         self.assertEqual(episode.touchdown_count, 2)
         self.assertAlmostEqual(episode.touchdown["speed_m_s"], first_speed)
+
+    def test_part_loss_during_descent_is_a_crash(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(
+                ut_s=1.0, clearance_m=0.5, speed_m_s=0.5,
+                part_count=20, leg_count=4,
+            ),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        update_episode(
+            episode,
+            _sample(
+                ut_s=1.02, clearance_m=0.4, speed_m_s=0.5,
+                part_count=19, leg_count=4,
+            ),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "crash")
+        self.assertTrue(episode.done)
+        self.assertTrue(episode.damage_detected)
+        self.assertEqual(episode.damage_reason, "part_loss")
+
+    def test_part_loss_after_crash_is_still_recorded(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(
+                ut_s=1.0, clearance_m=0.5, speed_m_s=20.0,
+                part_count=20, leg_count=4,
+            ),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        update_episode(
+            episode,
+            _sample(
+                ut_s=1.02, clearance_m=-0.01, speed_m_s=20.0,
+                part_count=20, leg_count=4,
+            ),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "crash")
+        self.assertFalse(episode.damage_detected)
+        update_episode(
+            episode,
+            _sample(
+                ut_s=1.04, clearance_m=0.1, speed_m_s=0.5,
+                part_count=9, leg_count=3,
+            ),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "crash")
+        self.assertTrue(episode.damage_detected)
+        self.assertEqual(episode.damage_reason, "part_loss")
+
+    def test_broken_leg_on_touchdown_is_a_crash(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(
+                ut_s=1.0, clearance_m=0.5, speed_m_s=0.5,
+                part_count=20, leg_count=4,
+            ),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        update_episode(
+            episode,
+            _sample(
+                ut_s=1.02, clearance_m=-0.01, speed_m_s=0.4,
+                grounded_legs=3, part_count=20, leg_count=4, broken_legs=1,
+            ),
+            _observation(),
+            dt_s=0.02,
+            safety=SAFETY,
+            horizon_s=90.0,
+        )
+        self.assertEqual(episode.status, "crash")
+        self.assertTrue(episode.done)
+        self.assertTrue(episode.damage_detected)
+        self.assertEqual(episode.damage_reason, "broken_leg")
+
+    def test_initial_broken_leg_is_a_crash(self):
+        episode = initialize_episode(
+            ut_s=1.0,
+            sample=_sample(
+                ut_s=1.0, clearance_m=0.5, speed_m_s=0.5,
+                part_count=20, leg_count=4, broken_legs=1,
+            ),
+            observation=_observation(),
+            safety=SAFETY,
+        )
+        self.assertEqual(episode.status, "crash")
+        self.assertTrue(episode.done)
+        self.assertEqual(episode.damage_reason, "broken_leg")
 
     def test_liftoff_clears_contact_and_tracks_new_airborne_sample(self):
         episode = initialize_episode(

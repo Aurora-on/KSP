@@ -37,6 +37,9 @@ class ContactSample:
     horizontal_error_m: float
     main_engine_fuel: float
     grounded_legs: int = 0
+    part_count: int | None = None
+    leg_count: int | None = None
+    broken_legs: int = 0
 
 
 @dataclass
@@ -55,6 +58,10 @@ class EpisodeState:
     last_airborne_sample: ContactSample | None = None
     last_observation: Observation | None = None
     done: bool = False
+    initial_part_count: int | None = None
+    initial_leg_count: int | None = None
+    damage_detected: bool = False
+    damage_reason: str | None = None
 
 
 def tilt_deg(quaternion: tuple[float, float, float, float]) -> float:
@@ -102,6 +109,30 @@ def is_contact(sample: ContactSample) -> bool:
     )
 
 
+def damage_reason(
+    episode: EpisodeState, sample: ContactSample
+) -> str | None:
+    """Return a conservative structural-integrity failure, if observed."""
+
+    if sample.situation == "destroyed":
+        return "vessel_destroyed"
+    if (
+        sample.part_count is not None
+        and episode.initial_part_count is not None
+        and sample.part_count < episode.initial_part_count
+    ):
+        return "part_loss"
+    if (
+        sample.leg_count is not None
+        and episode.initial_leg_count is not None
+        and sample.leg_count < episode.initial_leg_count
+    ):
+        return "leg_loss"
+    if sample.broken_legs > 0:
+        return "broken_leg"
+    return None
+
+
 def touchdown_event(
     previous: ContactSample | None, current: ContactSample
 ) -> dict[str, Any]:
@@ -140,7 +171,15 @@ def initialize_episode(
     contact = is_contact(sample)
     status = "flying"
     done = False
-    if contact:
+    damage = None
+    if sample.situation == "destroyed":
+        damage = "vessel_destroyed"
+    elif sample.broken_legs > 0:
+        damage = "broken_leg"
+    if damage is not None:
+        status = "crash"
+        done = True
+    elif contact:
         if safe_motion(sample, safety):
             status = "stabilizing"
         else:
@@ -155,6 +194,10 @@ def initialize_episode(
         last_airborne_sample=None if contact else sample,
         last_observation=observation,
         done=done,
+        initial_part_count=sample.part_count,
+        initial_leg_count=sample.leg_count,
+        damage_detected=damage is not None,
+        damage_reason=damage,
     )
 
 
@@ -168,6 +211,23 @@ def update_episode(
 ) -> None:
     episode.elapsed_s += dt_s
     contact_now = is_contact(sample)
+
+    if not episode.done:
+        damage = damage_reason(episode, sample)
+        if damage is not None:
+            episode.damage_detected = True
+            episode.damage_reason = damage
+            episode.status = "crash"
+            episode.done = True
+
+    # A collision can destroy parts on the tick after the first crash
+    # classification. Keep recording that damage even when the episode is
+    # already terminal due to the touchdown limits.
+    if episode.done and episode.status == "crash":
+        damage = damage_reason(episode, sample)
+        if damage is not None:
+            episode.damage_detected = True
+            episode.damage_reason = damage
 
     if not episode.done:
         if episode.contact and not contact_now:
@@ -250,7 +310,11 @@ def episode_info(
         "contact": episode.contact,
         "stable_time_s": episode.stable_time_s,
         "touchdown_count": episode.touchdown_count,
-        "vessel_destroyed": vessel_destroyed,
+        "vessel_destroyed": (
+            vessel_destroyed or episode.damage_reason == "vessel_destroyed"
+        ),
+        "damage_detected": episode.damage_detected,
+        "damage_reason": episode.damage_reason,
         "observation_stale": observation_stale,
         "reward_defined": False,
     }
@@ -261,6 +325,9 @@ def episode_info(
                 "surface_altitude_m": sample.surface_altitude_m,
                 "clearance_m": sample.clearance_m,
                 "grounded_legs": sample.grounded_legs,
+                "part_count": sample.part_count,
+                "leg_count": sample.leg_count,
+                "broken_legs": sample.broken_legs,
                 "speed_m_s": sample.speed_m_s,
                 "vertical_speed_m_s": sample.vertical_speed_m_s,
                 "horizontal_speed_m_s": sample.horizontal_speed_m_s,

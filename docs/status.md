@@ -48,6 +48,11 @@ task contract, decision log or validation record. Follow the
   five-state fixed regression bank selected from the same sequence also
   reached `5/5` safe on two runs. These are adapter regression runs, not the
   final fixed bank or training split.
+- The episode state now records part count, leg count and broken legs, and
+  classifies part/leg loss or a broken leg as `crash` with a `damage_reason`.
+  A live `55.23 m/s` impact reduced the vessel from 46 to 9 parts and set
+  `part_loss`; lower-energy crashes kept all 46 parts. Part-specific damage
+  thresholds remain open.
 - `scripts/probe_parity.py` compares the Apollo simulator and KSP from the same
   observed state. Initial runs found RCS startup/quantization and a consistent
   one-tick main-engine command delay; free-fall contact status agrees. The
@@ -73,8 +78,9 @@ task contract, decision log or validation record. Follow the
   low-altitude regression test.
 - KSP 10 Hz terminal plumbing and scripted safe landing are verified from the
   base, a fixed low snapshot, a 20-state runtime sample and a five-state fixed
-  regression bank. The full runtime/fixed acceptance bank, craft hash, damage
-  semantics and policy transfer remain open.
+  regression bank. The full runtime/fixed acceptance bank, part-specific
+  damage thresholds and policy transfer remain open. The base craft file,
+  loaded part fingerprint and save hashes are recorded locally.
 
 Work items and dependencies: [todo.md](todo.md)  
 Development order: [roadmap.md](roadmap.md)

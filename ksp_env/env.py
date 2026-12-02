@@ -808,6 +808,9 @@ class KSPEnv:
             horizontal_error_m=math.hypot(position[0], position[1]),
             main_engine_fuel=observation.main_engine_fuel,
             grounded_legs=sum(leg.is_grounded for leg in legs),
+            part_count=len(vessel.parts.all),
+            leg_count=len(legs),
+            broken_legs=sum(_enum_name(leg.state) == "broken" for leg in legs),
         )
 
     @staticmethod
@@ -864,6 +867,13 @@ class KSPEnv:
             horizontal_error_m=math.hypot(position[0], position[1]),
             main_engine_fuel=float(main_engine_fuel),
             grounded_legs=int(sample.get("grounded_legs", 0)),
+            part_count=(
+                int(sample["part_count"]) if sample.get("part_count") is not None else None
+            ),
+            leg_count=(
+                int(sample["leg_count"]) if sample.get("leg_count") is not None else None
+            ),
+            broken_legs=int(sample.get("broken_legs", 0)),
         )
 
     def _evaluate_result(self, result: StepResult) -> StepResult:
