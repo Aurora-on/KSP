@@ -23,6 +23,10 @@ kRPC has no authentication or encryption. Do not bind it to `0.0.0.0` or
 forward ports `50000/50001` through the router. Only the SSH port is exposed,
 and the SSH account is restricted to local port forwarding.
 
+The current host's sshd listens on TCP `16222`, not `22`. Keep that port
+unchanged for the tunnel account and expose only that SSH port; do not forward
+`50000/50001`.
+
 The SSH account must:
 
 - use key authentication only;
@@ -123,17 +127,19 @@ If your version still refuses the connection, test with `ForceCommand` removed
 first and keep the account's shell as `nologin`; do not replace the restriction
 with an unrestricted login shell. Re-run the read-only doctor after any change.
 
-Only the SSH port belongs in the Windows firewall. Do not add inbound rules for
-`50000` or `50001`.
+Only the SSH port belongs in the Windows firewall. The current host uses TCP
+`16222`; do not add inbound rules for `50000` or `50001`.
 
 ## Teammate client setup
 
-Put this block in the teammate's `~/.ssh/config`. Replace `<ssh-host>` and the
-key path with values shared out of band:
+Put this block in the teammate's `~/.ssh/config`. Replace `<ssh-host>`,
+`<ssh-port>` (currently `16222` on this host) and the key path with values
+shared out of band:
 
 ```sshconfig
 Host ksp-tunnel
     HostName <ssh-host>
+    Port <ssh-port>
     User ksp-tunnel
     IdentityFile ~/.ssh/id_ed25519_ksp
     IdentitiesOnly yes
@@ -182,7 +188,8 @@ do not remap the tunnel unless the local profile is also updated deliberately.
 - WSL2 can reach Windows only while mirrored networking is enabled. Recheck that
   setting before changing any KSP bind address.
 - Use `ssh -v ksp-tunnel` for authentication and forwarding diagnostics; do not
-  paste real host addresses into repository documents or reports.
+  paste real host addresses into repository documents or reports. If the host
+  uses the current `16222` port, verify the client `Port` setting as well.
 
 ## Windows OpenSSH fallback
 
