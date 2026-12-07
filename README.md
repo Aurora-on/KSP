@@ -70,6 +70,8 @@ uv pip install --python .venv/bin/python \
 .venv/bin/python scripts/doctor.py --output reports/live-check.json
 ```
 
+远程组员通过 SSH 隧道访问，kRPC 仍只监听 `127.0.0.1`；专用转发账号、限制和环境配置见[远程访问](docs/remote-access.md)。
+
 飞船进入 Flight 场景（发射台或跑道也算）后，可读遥测，或显式运行可恢复控制测试：
 
 ```sh
