@@ -16,6 +16,7 @@ summary.
 | [`todo.md`](todo.md) | Work items and dependencies | Repeated target values or evidence tables |
 | [`roadmap.md`](roadmap.md) | Stable development order and acceptance gates | Current completion status |
 | [`environment.md`](environment.md) | Environment and acceptance entry points | A second current-status table |
+| [`remote-access.md`](remote-access.md) | SSH tunnel access, forwarding-only account restrictions and client setup | Task values or KSP adapter behavior |
 | [`proposal.md`](proposal.md) | Historical proposal summary | Current implementation status |
 | [`experiment-protocol.md`](experiment-protocol.md) | RQ design and comparison protocol | KSP measurements or current readiness |
 | [`../README.md`](../README.md) | Project overview and links | Detailed task status or measurement values |

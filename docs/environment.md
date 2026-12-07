@@ -19,7 +19,7 @@ Current task/readiness status is in [`status.md`](status.md); this page defines 
 
 Direct versions are pinned in `requirements/runtime.txt`; `requirements/macos-arm64-py314.lock.txt` is a historical local snapshot, not the current host lock. KSP-interface work uses `krpc`/`protobuf`; `numpy`, `gymnasium` and `matplotlib` are installed for later observation, wrapper and plotting work. PyTorch and SciPy are only needed for model work.
 
-The current development host is Windows 11 Pro with WSL2. KSP 1.12.5 runs natively on Windows; Python 3.14.4 runs in WSL2 and reaches the kRPC server over TCP. WSL2 uses mirrored networking with `hostAddressLoopback=true`, so `127.0.0.1:50000/50001` in WSL2 reaches the Windows loopback interface. If that setting changes, bind kRPC to the Windows LAN address instead and pass it with `--address`. CPU is the functional baseline; training hardware remains open.
+The current development host is Windows 11 Pro with WSL2. KSP 1.12.5 runs natively on Windows; Python 3.14.4 runs in WSL2 and reaches the kRPC server over TCP. WSL2 uses mirrored networking with `hostAddressLoopback=true`, so `127.0.0.1:50000/50001` in WSL2 reaches the Windows loopback interface. If that setting changes, revalidate the tunnel target before use; do not bind kRPC to a public interface. Remote teammates use an SSH local-forward tunnel and keep the client endpoint at `127.0.0.1`; see [remote-access.md](remote-access.md). CPU is the functional baseline; training hardware remains open.
 
 ## Installation
 
@@ -51,7 +51,9 @@ cd4f062eaea6b74eff68a3be2dc3958a0f9373bafc2c9daee08aed6b988bf028
 On a fresh kRPC 0.7 install the server list is empty. Load a save, open the
 kRPC window, click **Add server** (the default is `Protobuf over TCP`,
 `127.0.0.1`, RPC `50000`, stream `50001`), then click **Start server**. Enable
-auto-start and auto-accept if desired; the main menu has no server. No global
+auto-start and auto-accept if desired; the main menu has no server. Keep this
+loopback binding for remote access; teammates use the SSH tunnel described in
+[remote-access.md](remote-access.md), not a public kRPC bind. No global
 Mono/.NET installation, CKAN or kOS is required for this Python interface.
 
 To include local plugin-file checks, provide the game root (the directory containing `GameData`). In WSL2, the game installed under `E:\` appears at `/mnt/e/`:

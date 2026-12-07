@@ -31,7 +31,8 @@ ksp_env/
 The package has no mandatory NumPy, Gymnasium or PyTorch import; `KSPGymEnv`
 loads its Gymnasium/NumPy dependencies only when accessed. kRPC is imported
 lazily inside `connect()` and `apply_action()` so offline tests and CI do not
-need the game.
+need the game. Remote teammates keep kRPC on loopback and use the SSH tunnel in
+[remote-access.md](remote-access.md); no adapter connection setting changes.
 
 ## kRPC reuse map
 
