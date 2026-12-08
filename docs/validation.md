@@ -2,6 +2,73 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-08 — Live KSP Apollo craft audit, 45-flight zero-shot and OOD paired evaluation
+
+Live KSP 1.12.5 / kRPC 0.7.0 experiments were executed over a remote SSH port-forward tunnel (`127.0.0.1:50000/50001`, ~100–310 ms RTT) against the registered Apollo lander (`阿卡佩罗-登录器`). Craft and save-bank audits verified `46` loaded parts, part-name SHA-256 `d8c2d16dba78246363444ee23c058f6d91de5c9a734bc1ed0a34e09679370749` (matching [`configs/ksp_assets.toml`](../configs/ksp_assets.toml)), wet mass `4858.5 kg`, dry mass `2798.50 kg`, main propellant `1700.0 kg`, RCS propellant `360.0 kg`, deployed leg contact offset `1.3167 m`, available RCS torque `[4455.5, 4649.6, 2604.6] N·m`, and all seven registered saves present.
+
+Because unbatched per-field RPC reads (~115 RPCs/tick) took `84.58 s` over high-RTT forwarding and exceeded kRPC's `1.0 s` `hold_tick` watchdog, live flights used an external batched/pipelined transport wrapper outside the repository that packs the exact same kRPC queries (`0.233 s/tick`, `362.6×` speedup, verified bit-exact against `KSPEnv`) and records standard `KSPRecorder` archives (`mun_lander_v1` reward, 14-D observations, 4-D actions, and separate infrastructure error counts). After all flights, the remote game was restored to `Mun landing-apollo-candidate-140p5-100m-legs` (`Flight` scene, `paused=true`, `ut_s=406.48`, `gravity_multiplier=1.0`, `active_engine_thrust_limits=[1.0]`).
+
+Three controllers were compared on paired starts without any KSP policy fine-tuning:
+- `s3_online`: frozen pure-S3 2-points/m policy (`s3-2pt-seed33-r16.pt`),
+- `bc_seed33`: matched seed-33 behavior clone (`bc-seed33.pt`),
+- `scripted`: `ScriptedController`.
+
+Across 16 verified `KSPRecorder` collections totaling **45 complete episodes and 14,007 transitions**, four panels were run:
+1. **Fixed regression (`seed=33`)**: `33-00`, `33-07`, `33-10`, `33-18` (4 × 3 = 12 flights, `3,818` transitions). Fixed save `33-11` sits on the `(80 m, -8 m/s)` envelope corner; ~310 ms remote load latency shifted its observed start slightly below the strict `--require-initial-envelope` gate and it was recorded as `reset_failure`.
+2. **Disjoint unseen 6DOF runtime (`seed=2026`)**: 5 sampled runtime starts with nonzero three-axis initial angular velocity (5 × 3 = 15 flights, `5,226` transitions, `0` infrastructure errors across all 15 flights).
+3. **Single-axis OOD thrust `0.80×`** (`48 kN`, `-20%` thrust via `KSPPerturbation` on `33-00/07/10`, 3 × 3 = 9 flights, `2,459` transitions).
+4. **Single-axis OOD gravity `1.25×`** (`2.0375 m/s²`, `+25%` Mun gravity via `KSPPerturbation` on `33-00/07/10`, 3 × 3 = 9 flights, `2,504` transitions).
+
+| Panel | Controller | Flights | Safe | Safe inside 5 m | Mean miss (m) | Main fuel (kg) | RCS fuel (kg) | Total fuel (kg) | Mean td speed (m/s) | Max td speed (m/s) | Mean return |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed `seed=33` | `s3_online` | 4 | 4/4 | 0/4 | 8.86 | 64.38 | 3.14 | 67.52 | 1.03 | 1.22 | 84.92 |
+| Fixed `seed=33` | `bc_seed33` | 4 | 4/4 | 0/4 | 10.37 | 71.48 | 3.40 | 74.88 | 0.91 | 1.01 | 83.46 |
+| Fixed `seed=33` | `scripted` | 4 | 4/4 | 4/4 | 2.11 | 70.52 | 6.59 | 77.11 | 0.50 | 0.57 | 81.39 |
+| Unseen 6DOF `seed=2026` | `s3_online` | 5 | 5/5 | 0/5 | 9.55 | 70.95 | 3.71 | 74.66 | 0.99 | 1.05 | 83.72 |
+| Unseen 6DOF `seed=2026` | `bc_seed33` | 5 | 5/5 | 0/5 | 9.91 | 79.57 | 4.02 | 83.59 | 0.88 | 0.97 | 82.19 |
+| Unseen 6DOF `seed=2026` | `scripted` | 5 | 5/5 | 5/5 | 1.24 | 78.44 | 5.92 | 84.36 | 0.47 | 0.52 | 81.49 |
+| OOD thrust `0.80×` | `s3_online` | 3 | 3/3 | 0/3 | 8.77 | 55.71 | 3.10 | 58.81 | 1.34 | 1.50 | 86.46 |
+| OOD thrust `0.80×` | `bc_seed33` | 3 | 3/3 | 0/3 | 8.97 | 60.00 | 3.26 | 63.26 | 1.16 | 1.27 | 85.66 |
+| OOD thrust `0.80×` | `scripted` | 3 | 3/3 | 2/3 | 3.05 | 58.12 | 6.14 | 64.26 | 0.93 | 1.08 | 83.66 |
+| OOD gravity `1.25×` | `s3_online` | 3 | 3/3 | 1/3 | 7.73 | 69.31 | 3.31 | 72.62 | 1.17 | 1.23 | 85.08 |
+| OOD gravity `1.25×` | `bc_seed33` | 3 | 3/3 | 1/3 | 8.51 | 74.87 | 3.46 | 78.33 | 1.09 | 1.14 | 84.10 |
+| OOD gravity `1.25×` | `scripted` | 3 | 3/3 | 3/3 | 2.84 | 72.16 | 6.54 | 78.70 | 0.87 | 0.97 | 82.04 |
+| **All 45 flights** | `s3_online` | **15** | **15/15** | **1/15** | **8.85** | **65.82** | **3.36** | **69.18** | **1.11** | **1.50** | **84.86** |
+| **All 45 flights** | `bc_seed33` | **15** | **15/15** | **1/15** | **9.57** | **72.56** | **3.59** | **76.15** | **0.99** | **1.27** | **83.60** |
+| **All 45 flights** | `scripted` | **15** | **15/15** | **14/15** | **2.16** | **71.01** | **6.27** | **77.28** | **0.65** | **1.08** | **82.01** |
+
+All 45 flights achieved `safe_landing` with zero part loss or leg damage. On every panel, zero-shot `s3_online` outperformed `bc_seed33` in total propellant (`69.18` vs `76.15 kg`, `-9.2%`), landing miss (`8.85` vs `9.57 m`), and `mun_lander_v1` return (`84.86` vs `83.60`), and used roughly half the RCS propellant of `scripted` (`3.36` vs `6.27 kg`). However, both learned policies exhibited an ~8–10 m horizontal landing miss in live KSP (`1/15` inside 5 m each) versus `1.47–1.53 m` (`100/100`) in the simulator, while `scripted` achieved `14/15` safe-in-target (`2.16 m` mean miss; only `33-10` under thrust `0.80×` missed at `5.42 m`). All 16 local `KSPRecorder` archive paths and SHA-256 digests are indexed in local `reports/live-ksp-final-master-summary-20261208.json`. Readiness flags in `configs/mun_landing.toml` remain `false` pending formal bank/budget freeze.
+
+## 2026-12-08 — 27-flight Apollo 6DOF simulator airborne replay parity
+
+[`scripts/compare_apollo_replay.py`](../scripts/compare_apollo_replay.py) evaluated the fast 6DOF simulator (`simulator/configs/apollo.json`) against all 27 nominal live-KSP flights (`fixed_33` 12 flights + `runtime_s2026` 15 flights) across `7,585` one-step and `7,478` five-step airborne windows (excluding post-contact steps).
+
+| Slice | Horizon | Scored windows | Weighted mean position (cm) | Weighted mean velocity (mm/s) | Weighted mean ω (rad/s) | Weighted mean fuel (g) | Weighted mean attitude (°) | Max collection p95 pos (cm) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fixed_33` (12 flights) | 1 step | 3,177 | 0.97 | 5.39 | 0.0052 | 0.43 | 0.0164 | 2.62 |
+| `runtime_s2026` (15 flights, ω≠0) | 1 step | 4,408 | 0.98 | 5.55 | 0.0054 | 0.54 | 0.0170 | 2.30 |
+| **All 27 nominal flights** | **1 step** | **7,585** | **0.98** | **5.48** | **0.0053** | **0.50** | **0.0168** | **2.62** |
+| `fixed_33` (12 flights) | 5 steps | 3,129 | 2.93 | 2.63 cm/s | 0.0245 | 1.16 | 0.360 | 8.39 |
+| `runtime_s2026` (15 flights, ω≠0) | 5 steps | 4,349 | 1.98 | 2.68 cm/s | 0.0255 | 1.28 | 0.374 | 6.09 |
+| **All 27 nominal flights** | **5 steps** | **7,478** | **2.38** | **2.66 cm/s** | **0.0251** | **1.23** | **0.368** | **8.39** |
+
+Airborne replay parity on nonzero-angular-velocity runtime starts (`runtime_s2026`) matched fixed saves (`fixed_33`) to sub-centimetre 1-step accuracy (`0.98 cm` position, `5.48 mm/s` velocity, `0.50 g` main fuel, `0.0168°` attitude). Full collection-level breakdown is stored in local `reports/live-ksp-cross-seed-analysis-20261208.json`.
+
+## 2026-12-08 — Cross-seed real-KSP world-model pretraining and adaptation study
+
+Using strict cross-seed disjoint splits — **12 fixed `seed=33` real-KSP flights (`3,818` transitions)** for target adaptation and **15 unseen 6DOF `seed=2026` real-KSP flights (`5,226` transitions)** as the held-out test set — six deterministic world models were compared on the S1 evaluation suite (zero-shot simulator `S1` SHA-256 `3f69d82c...`, zero-shot `S3-r16` SHA-256 `c6b10cec...`, KSP-only from-scratch at 1k and matched 3k updates, and `S1` fine-tuned with the A1 main and A1 fallback recipes mixed with source prefill `74d8d3bf...`).
+
+| Model | KSP updates / recipe | 15-step all pos (m) | 15-step all vel (m/s) | 15-step all tilt (°) | W2 near-ground 15-step vel / tilt | 32-step near-ground tilt (°) | W4 terminal hits | W5 return hits | Terminal reward MAE |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| `scratch_ksp_only_1k` | 1k KSP-only | 0.342 | 0.384 | 2.41 | `0.161 / 0.83°` (PASS) | 1.95 | 13/15 | 0/15 (FAIL) | 29.79 |
+| `scratch_ksp_only_3k` | 3k KSP-only (matched) | 0.335 | 0.427 | 3.90 | `0.210 / 1.28°` (FAIL) | 4.18 | 15/15 | 13/15 (PASS) | 10.71 |
+| `zeroshot_sim_s1` | 0 (frozen sim `S1`) | 0.143 | 0.155 | 1.85 | `0.163 / 2.33°` (FAIL) | 12.89 | 1/15 | 15/15 (PASS) | 21.88 |
+| `zeroshot_sim_s3_r16` | 0 (frozen `S3-r16`) | 0.159 | 0.174 | 1.75 | `0.173 / 2.13°` (FAIL) | 11.29 | 1/15 | 15/15 (PASS) | 21.24 |
+| `pretrained_a1_main` | 1k, `lr=1e-4`, `src=0.5` | 0.360 | 0.254 | 1.29 | `0.252 / 1.27°` (FAIL) | 3.51 | 3/15 | 15/15 (PASS) | 5.01 |
+| **`pretrained_a1_fallback`** | **3k, `lr=3e-4`, `src=0.2`** | **0.150** | **0.169** | **1.03** | **`0.162 / 0.89°` (PASS)** | **3.09** | **15/15** | **15/15 (PASS)** | **3.05** |
+
+Zero-shot simulator world models (`S1`, `S3-r16`) retained accurate 15-step airborne translational dynamics (`0.143–0.159 m`) on real KSP, but misclassified KSP's spring-damped landing-leg touchdown transient as a crash (`W4 = 1/15`, terminal reward MAE `21.2–21.9`) and drifted in near-ground tilt (`2.13–2.33°` at 15 steps, `11.29–12.89°` at 32 steps). Adapting `S1` with the A1 fallback recipe on just 12 `seed=33` real-KSP flights generalized across seeds to all 15 unseen 6DOF `seed=2026` flights: passing `W2` (`0.162 m/s`, `0.89° <= 1.0°`), raising `W4` overall terminal hits from `1/15` to `15/15` (non-terminal false-alarm mean `6.82e-5`; formal `W4_pass` remains `false` only because the 15-flight safe held-out set contains `0` crash episodes), holding `W5` at `15/15 (PASS)`, reducing 32-step near-ground tilt error `4.2×` (`12.89° -> 3.09°`) and terminal reward MAE `7.2×` (`21.88 -> 3.05`), and outperforming matched 3k-update KSP-only scratch training by `2.24×–3.79×` across 15-step errors. Full metrics are stored in local `reports/live-ksp-cross-seed-analysis-20261208.json`.
+
 ## 2026-12-02 — Apollo S3 policy and clone handoff
 
 The two CPU inference exports come from the seed-33 S3 policy at round 16 and its behavior clone before online training. On replay, the exports exactly reproduced their source actions on 1,213 and 1,330 frames respectively. Each passed a two-transition Fake kRPC transport check with zero infrastructure errors. The archive includes the fixed simulator validation and test manifests, each with 100 starts. Its 183,903 bytes have SHA-256 `4c3e450e63c914c83b52b811ce77f2f92e21602fc80a8edb6c7aedfeba3d3b35`. A learned-policy flight in KSP remains pending. [Apollo S3 policy and clone](https://github.com/Aurora-on/KSP/releases/tag/apollo-s3-pure-20261202-v1)

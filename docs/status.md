@@ -1,6 +1,6 @@
 # Current status
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-08
 
 This page is the single current-status entry point. It does not replace the
 task contract, decision log or validation record. Follow the
@@ -14,9 +14,10 @@ task contract, decision log or validation record. Follow the
 
 ## Apollo simulator and agent
 
-- Apollo S3 at 2 points/m passed the original three-seed qualification. The selected seed-33 round-16 policy and its behavior clone each landed safely within 5 m on all 100 fixed simulator test starts. The policy used 71.92 kg of propellant on average and the clone used 80.68 kg. On a separate 300-start test, the same policy landed safely in target 300 times, averaging 72.30 kg. Both inference exports passed the Fake kRPC transport check. The learned policy awaits a live KSP flight. [Apollo results](validation.md)
-- The Apollo S1 world model failed the all-altitude motion criterion. Existing Apollo development replays can be used to locate the 15- and 32-step prediction errors before collecting more game data. [World-model diagnostics](validation.md#2026-12-01--frozen-apollo-world-model-evaluation)
-- Four pretraining/imagination combinations have been rehearsed on frozen Mock data. The training and evaluation interfaces track physical interactions, failures and imagined updates separately. The formal KSP comparisons still need a frozen real collection and evaluation bank. [Experiment framework](../agent/docs/OFFLINE_COMPARISON.md)
+- Apollo S3 at 2 points/m passed the original three-seed qualification. The selected seed-33 round-16 policy and its behavior clone each landed safely within 5 m on all 100 fixed simulator test starts. The policy used 71.92 kg of propellant on average and the clone used 80.68 kg. On a separate 300-start test, the same policy landed safely in target 300 times, averaging 72.30 kg. Both inference exports passed the Fake kRPC transport check and have now completed **45 paired live-KSP flights** across fixed regression (`seed=33`), disjoint unseen 6DOF runtime (`seed=2026`, nonzero ω), and single-axis OOD perturbations (`thrust 0.80×`, `gravity 1.25×`). All three controllers (`s3_online`, `bc_seed33`, `scripted`) landed safely `15/15` (`45/45` total, zero damage); `s3_online` achieved the highest mean return (`84.86`) and lowest total propellant (`69.18 kg` vs `76.15 kg` BC and `77.28 kg` scripted), while both learned policies exhibited an ~8–10 m live-KSP horizontal miss (`1/15` inside 5 m) versus `14/15` (`2.16 m`) for `scripted`. [Live KSP results](validation.md#2026-12-08--live-ksp-apollo-craft-audit-45-flight-zero-shot-and-ood-paired-evaluation)
+- On 27 nominal live-KSP flights (`7,585` one-step and `7,478` five-step airborne windows), the calibrated Apollo 6DOF simulator matched real KSP to `0.98 cm` position, `5.48 mm/s` velocity, `0.50 g` fuel, and `0.0168°` attitude at 1 step (`2.38 cm` / `0.368°` at 5 steps). [27-flight parity](validation.md#2026-12-08--27-flight-apollo-6dof-simulator-airborne-replay-parity)
+- Cross-seed real-KSP world-model adaptation (`fixed_33` 12 flights / `3,818` transitions → unseen 6DOF `runtime_s2026` 15 flights / `5,226` transitions) showed that zero-shot simulator world models misclassified KSP's landing-leg touchdown transient (`W4 = 1/15`) and drifted in near-ground tilt (`2.13–2.33°` at 15 steps), whereas fine-tuning `S1` with the A1 fallback recipe (`3k`, `lr=3e-4`, `src=0.2`) passed `W2` (`0.162 m/s`, `0.89°`), raised `W4` hits to `15/15`, held `W5 = 15/15`, cut 32-step near-ground tilt error `4.2×` (`12.89° → 3.09°`), and beat matched 3k-update KSP-only scratch training by `2.24×–3.79×`. [Cross-seed world-model study](validation.md#2026-12-08--cross-seed-real-ksp-world-model-pretraining-and-adaptation-study)
+- Four pretraining/imagination combinations have been rehearsed on frozen Mock data. Real-KSP policy adaptation (`A2`) and live real-KSP `2×2` evaluation are the active next phase. [Experiment framework](../agent/docs/OFFLINE_COMPARISON.md)
 
 ## KSP integration
 
@@ -76,19 +77,10 @@ task contract, decision log or validation record. Follow the
 
 ## Open blockers
 
-- Running a policy on this machine requires the team's Apollo save or a measured rebuilt candidate. The registered identities cover the craft file, base save and loaded part names. [Base recovery](apollo-base-recovery.md)
-- Remaining KSP calibration covers leg/terrain thresholds, damage settings against task outcomes and repeatability on the formal evaluation bank.
-- Action-axis convention is measured; per-craft actuator gains and throttle
-  delay remain calibration data.
-- Full reset acceptance under the declared initial-state envelope, plus a fixed
-  held-out bank that is disjoint from the seed-33 regression cases. Low-altitude
-  `Debug.set_position` on Apollo (5–20 m) currently yields a zero-mass vessel;
-  kRPC 0.7.0 implements it via game orbit teleport and upstream has no
-  low-altitude regression test.
-- KSP 10 Hz terminal plumbing and scripted safe landing are verified from the
-  base, a fixed low snapshot, a 20-state runtime sample and a five-state fixed
-  regression bank. Formal bank acceptance and the first learned-policy flight
-  remain open.
+- Live-KSP craft identity (`阿卡佩罗-登录器`, 46 parts, part-name SHA-256 `d8c2d16d...`) and all 7 registered saves are verified on the remote KSP host, and zero-shot learned-policy flights (45 total) plus cross-seed world-model adaptation are complete.
+- Zero-shot learned policies (`s3_online`, `bc_seed33`) land safely (`15/15` each) with lower fuel than `scripted`, but show an ~8–10 m horizontal landing miss on live KSP versus `1.47 m` in the simulator; diagnosing this offset and closing it via real-KSP policy adaptation (`A2` / `2×2`) is the active next phase.
+- Formal team freeze of the held-out evaluation bank size, interaction budget, and OOD ranges in `configs/mun_landing.toml` remains open; readiness flags (`initial_state_ready`, `success_thresholds_ready`, `reset_step_validated`) remain `false`.
+- Low-altitude `Debug.set_position` on Apollo (5–20 m) still yields a zero-mass vessel in kRPC 0.7.0, and high-RTT batched/pipelined transport currently lives in external evaluation scripts rather than `ksp_env/`.
 
 Work items and dependencies: [todo.md](todo.md)  
 Development order: [roadmap.md](roadmap.md)
