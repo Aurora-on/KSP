@@ -2,6 +2,52 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-08 — Phase 2 live KSP 2×2 and A2 policy adaptation (37 additional flights; 82 cumulative)
+
+### Root-cause diagnosis of zero-shot horizontal landing miss
+
+Comparing the frozen `s3_online` (`s3-2pt-seed33-r16.pt`) and `bc_seed33` policies from identical `runtime_s2026` initial observations in the Apollo 6DOF simulator (`1.32 m` and `1.55 m` mean error, `5/5` in-target) versus live KSP (`9.87 m` and `10.42 m`, `0/5` in-target) localized the sim-to-real offset to an **unmodeled body-frame pitch torque disturbance** on `阿卡佩罗-登录器` (asymmetric center-of-mass / main-engine thrust alignment):
+
+- Across all five unseen yaw orientations on `runtime_s2026`, zero-shot `s3_online` landed consistently along body `-Y` (`end_BODY_y = -7.49` to `-10.75 m`, mean `-9.69 m`) while all three controllers (`s3_online`, `bc_seed33`, `scripted`) held a constant `-0.055` to `-0.064` pitch RCS trim throughout hover/descent.
+- Airborne regression on `fixed_33` measured `dw_X/dt = +0.0314 rad/s²` at hover (`thr=0.15, u=0`, equilibrium trim `u_x = -0.0464`, gain `0.677 rad/s²`), `dw_Y/dt = +0.0056 rad/s²` (`eq u_y = -0.0080`, gain `0.702`), and `dw_Z/dt ≈ +0.0001 rad/s²`.
+- Injecting the corresponding `+0.055` body-X pitch torque bias into `simulator/configs/apollo.json` reproduced the live-KSP outcomes across all three controllers on `runtime_s2026`: `s3_online` `9.76 m` (live `9.87 m`), `bc_seed33` `10.26 m` (live `10.42 m`), and high-gain `scripted` `1.34 m` (live `1.14 m`).
+
+### Strictly disjoint real-KSP 2×2 and A2 adaptation results on unseen 6DOF `seed=2026`
+
+All Phase 2 adapted models and policies were trained strictly on the frozen `fixed_33` real-KSP dataset (12 flights, `3,818` transitions from `33-00/07/10/18`, plus simulator source prefill for pretrained arms) with zero access to `seed=2026` starts or OOD data. All policies were exported as standard `policy_schema_version=1` checkpoints (`18→128→128→4` `Actor`) and flown live on KSP 1.12.5 on the disjoint unseen 6DOF `runtime_s2026` starts (`12` verified Phase 2 `KSPRecorder` collections, `37` additional live episodes, `11,423` transitions; cumulative total across Phases 1–2: **28 collections, 82 complete episodes, 25,430 transitions**).
+
+| Controller / Arm (evaluated live on unseen 6DOF `seed=2026`) | Pretrain | Imagination | Flights | Safe | Safe inside 5 m | Mean miss (m) | Total fuel (kg) | Mean td speed (m/s) | Mean return |
+| --- | :---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `arm_A_scratch_replay` (AWR/TD0 on `fixed_33`) | No | No | 3 | 0/3 | 0/3 | 54.68 (crash) | n/a | n/a | −285.81 |
+| `arm_B_scratch_imagine` (KSP-only 3k WM + 64-step imag.) | No | Yes | 3 | 0/3 | 0/3 | 284.16 (crash) | n/a | n/a | −130.29 |
+| `arm_C_pretrain_replay` (`S3-r16` + AWR/TD0 on `fixed_33`) | Yes | No | 5 | 5/5 | 0/5 | 9.26 | 79.88 | 0.90 | 82.94 |
+| `control_A2_frozen` (`S3-r16` + frozen sim WM, 30 upd) | Yes | Frozen WM | 2 | 2/2 | 0/2 | 8.70 | 70.42 | 0.96 | 85.06 |
+| `arm_D1_a2_std` (`S3-r16` + `A1-fallback` MLP WM, 30 upd) | Yes | Adapted MLP | 5 | 5/5 | 0/5 | 9.61 | 77.28 | 0.95 | 83.30 |
+| `arm_D2_db_wm` (`S3-r16` + deadband-gated MLP WM, 60 upd) | Yes | Adapted MLP | 5 | 5/5 | 0/5 | 12.44 | 92.81 | 0.86 | 80.53 |
+| `arm_D_pure_a2_u65` (`S3-r16` + `src=0.05` MLP WM, val-boot., 65 upd) | Yes | Adapted MLP | 5 | 5/5 | 0/5 | 8.25 | 88.85 | 0.82 | 81.05 |
+| **`arm_D_body_res_u50`** (`S3-r16` + **9-param body-residual WM**, 50 upd) | **Yes** | **Body-Res WM** | **5** | **5/5** | **5/5 (100%)** | **3.44** | **66.20** | **1.10** | **85.09** |
+| *Zero-shot `s3_online` baseline (Phase 1, same starts)* | *Yes* | *None* | *5* | *5/5* | *0/5* | *9.55* | *74.66* | *0.99* | *83.72* |
+| *Zero-shot `bc_seed33` baseline (Phase 1, same starts)* | *Yes* | *None* | *5* | *5/5* | *0/5* | *9.91* | *83.59* | *0.88* | *82.19* |
+| *`scripted` reference controller (Phase 1, same starts)* | *n/a* | *n/a* | *5* | *5/5* | *5/5 (100%)* | *1.24* | *84.36* | *0.47* | *81.49* |
+
+Key mechanistic findings from the live ablation:
+1. **Simulator pretraining is essential at 12-flight KSP budgets**: both scratch arms (`arm_A_scratch_replay`, `arm_B_scratch_imagine`) crashed `3/3` on live KSP.
+2. **Replay-only fine-tuning (`arm_C`) and un-structured MLP world models (`arm_D1`, `arm_D_pure_a2_u65`) cannot close the 6DOF precision gap alone**: `arm_C` stayed at `0/5` in-target (`9.26 m`); `arm_D_pure_a2_u65` eliminated the body-Y pitch offset (`-9.69 m → +2.45 m`) via value-bootstrapped imagination, but because `DeterministicModel` is not yaw-equivariant, fitting it on only four near-zero-yaw `fixed_33` saves induced a spurious `dw_y` bias that shifted live `body_x` to `+8.26 m`.
+3. **Yaw-equivariant 9-parameter body-frame actuator-residual world model (`BodyResidualWorldModel`) closes the live-KSP loop**: adding `u_rcs_eff = clamp(u_rcs * exp(log_gain) + b0 + b_thr * throttle, -1, 1)` around the pretrained simulator world model and fitting those 9 parameters strictly via 8-step dynamics backpropagation on `fixed_33` reduced airborne 8-step loss by `61.4%` (`8.8125 → 3.4042`), automatically recovering `bias@thr0.15 = [+0.0429, +0.0137, +0.0065]` and `gain = [0.871, 1.096, 0.444]`. Running 50 standard `update_actor_critic` steps (`s3_apollo_2_per_m` shaping) inside that residual world model produced **`arm_D_body_res_u50`**, which achieved **5/5 (100%) safe-in-target** on unseen 6DOF `seed=2026` (`2.53, 4.92, 2.24, 3.56, 3.96 m`; mean `3.44 m`, `-64.0%` vs zero-shot), lowest total propellant (`66.20 kg`, `-11.3%` vs zero-shot `s3_online` and `-21.5%` vs `scripted`), and highest mean return (`85.09`, `+3.60` above `scripted` and `+1.37` above zero-shot `s3_online`).
+
+### Live single-axis OOD generalization of `arm_D_body_res_u50`
+
+Without any OOD training data, `arm_D_body_res_u50` was evaluated live under `-20%` thrust (`0.80×`) and `+25%` gravity (`1.25×`) on `33-00/07/10` (note: `33-10` under thrust `0.80×` and `33-00` under gravity `1.25×` exhausted the 12-retry network jitter budget and are recorded as infrastructure errors, leaving 2 verified physical flights per OOD axis):
+
+| Live OOD panel | Controller | Flights | Safe | Safe inside 5 m | Mean miss (m) | Total fuel (kg) | Mean return |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Thrust `0.80×` (`48 kN`) | **`arm_D_body_res_u50`** | 2 | **2/2** | **1/2** (`1.49 m`, `5.78 m`) | **3.63** | **52.92** | **88.57** |
+| Thrust `0.80×` (`48 kN`) | *Zero-shot `s3_online` (Phase 1)* | *3* | *3/3* | *0/3* | *8.77* | *58.81* | *86.46* |
+| Gravity `1.25×` (`2.0375 m/s²`) | **`arm_D_body_res_u50`** | 2 | **2/2** | **1/2** (`4.76 m`, `5.52 m`) | **5.14** | **65.52** | **85.46** |
+| Gravity `1.25×` (`2.0375 m/s²`) | *Zero-shot `s3_online` (Phase 1)* | *3* | *3/3* | *1/3* | *7.73* | *72.62* | *85.08* |
+
+Across both live OOD perturbations (`4/4` safe, `2/4` in-target), `arm_D_body_res_u50` cut mean landing miss by `46.8%` (`8.25 m → 4.39 m`), saved `10.0%` fuel over zero-shot (`65.71 → 59.22 kg`) and `17.2%` over `scripted` (`71.48 kg`), and reached `87.01` mean return (`+4.16` over `scripted`). After all Phase 2 flights, the remote KSP host was verified restored to `Mun landing-apollo-candidate-140p5-100m-legs` (`GameScene.flight`, `paused=true`, `ut_s=406.26`, `part_count=46`, `gravity_multiplier=1.0`, `active_engine_thrust_limits=[1.0]`). Full archive paths and SHA-256 digests are indexed in local `reports/live-ksp-phase2-master-summary-20261208.json` and `reports/live-ksp-phase2-final-restore-20261208.json`.
+
 ## 2026-12-08 — Live KSP Apollo craft audit, 45-flight zero-shot and OOD paired evaluation
 
 Live KSP 1.12.5 / kRPC 0.7.0 experiments were executed over a remote SSH port-forward tunnel (`127.0.0.1:50000/50001`, ~100–310 ms RTT) against the registered Apollo lander (`阿卡佩罗-登录器`). Craft and save-bank audits verified `46` loaded parts, part-name SHA-256 `d8c2d16dba78246363444ee23c058f6d91de5c9a734bc1ed0a34e09679370749` (matching [`configs/ksp_assets.toml`](../configs/ksp_assets.toml)), wet mass `4858.5 kg`, dry mass `2798.50 kg`, main propellant `1700.0 kg`, RCS propellant `360.0 kg`, deployed leg contact offset `1.3167 m`, available RCS torque `[4455.5, 4649.6, 2604.6] N·m`, and all seven registered saves present.

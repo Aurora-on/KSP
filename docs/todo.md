@@ -71,4 +71,5 @@ Apollo 构型已有质量、主惯量、推力、比冲、燃料容量与三轴 
 - [x] **核对本机恢复的飞船与存档。** 已在远程实机核验 46 部件指纹、质量、净空偏置及全部 7 个登记存档。[验证记录](validation.md#2026-12-08--live-ksp-apollo-craft-audit-45-flight-zero-shot-and-ood-paired-evaluation)
 - [x] **零样本评估。** 已完成 45 次实机三方配对飞行（固定 `seed=33`、未见 6DOF `seed=2026`、推力 `0.80×` 与重力 `1.25×` 单轴 OOD），三类控制器全部 100% 安全着陆。[验证记录](validation.md#2026-12-08--live-ksp-apollo-craft-audit-45-flight-zero-shot-and-ood-paired-evaluation)
 - [x] **用 KSP 留出数据检验世界模型的多步误差与跨种子适配**（`fixed_33` 12 飞 → 未见 6DOF `seed=2026` 15 飞，`A1 fallback` 通过 `W2`、达成 `W4 15/15` 与 `W5 15/15`）。[验证记录](validation.md#2026-12-08--cross-seed-real-ksp-world-model-pretraining-and-adaptation-study)
-- [ ] **推进实机策略适配（A2 / 2×2 实机评测）**：诊断并收敛零样本学习策略约 8–10 m 的实机落点偏离，在独立实机面板上比较适配策略与对照基线。
+- [x] **推进实机策略适配（A2 / 2×2 实机评测）**：已定位非对称质心/推力俯仰偏置根因，在严格隔离的 `fixed_33`（12 飞）数据上完成 `Arm A/B/C/D` 及消融对照的实机 `seed=2026` 与单轴 OOD 评测（新增 37 飞，累计 82 飞）；9 参数本体残差世界模型适配策略 `arm_D_body_res_u50` 在未见 6DOF `seed=2026` 达成 **5/5（100%）安全入靶**（均值 `3.44 m`、耗油 `66.20 kg`、回报 `85.09`）。[验证记录](validation.md#2026-12-08--phase-2-live-ksp-22-and-a2-policy-adaptation-37-additional-flights-82-cumulative)
+- [ ] **沉淀工程化与多种子扩大验证**：将经验证的高 RTT 批量传输与 9 参数本体残差世界模型适配合入正式代码库并补充离线单测，随后按团队冻结的更大规模初态库做多种子正式验收。
