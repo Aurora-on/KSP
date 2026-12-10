@@ -2,7 +2,7 @@
 
 当前状态以 [`status.md`](status.md) 为准；任务数值以 [`configs/mun_landing.toml`](../configs/mun_landing.toml) 为准。本页只维护工作项和依赖，不重复维护状态表。
 
-- 最近核对日期为 2026-12-08。
+- 最近核对日期为 2026-12-10。
 - 范围：把主方法在 KSP 上跑通所需的工作。2×2 分组对比、RQ1/RQ2 和 RSSM 等对照实验不在本清单内；RQ3 泛化评估需要先确定扰动范围，也未列入。
 - 本清单是工作安排，不是决策记录。任务数值仍以 [任务契约](task-spec.md) 和 `configs/mun_landing.toml` 为准，其中的 `TBD` 须经团队决定后才能填写。
 
@@ -72,4 +72,5 @@ Apollo 构型已有质量、主惯量、推力、比冲、燃料容量与三轴 
 - [x] **零样本评估。** 已完成 45 次实机三方配对飞行（固定 `seed=33`、未见 6DOF `seed=2026`、推力 `0.80×` 与重力 `1.25×` 单轴 OOD），三类控制器全部 100% 安全着陆。[验证记录](validation.md#2026-12-08--live-ksp-apollo-craft-audit-45-flight-zero-shot-and-ood-paired-evaluation)
 - [x] **用 KSP 留出数据检验世界模型的多步误差与跨种子适配**（`fixed_33` 12 飞 → 未见 6DOF `seed=2026` 15 飞，`A1 fallback` 通过 `W2`、达成 `W4 15/15` 与 `W5 15/15`）。[验证记录](validation.md#2026-12-08--cross-seed-real-ksp-world-model-pretraining-and-adaptation-study)
 - [x] **推进实机策略适配（A2 / 2×2 实机评测）**：已定位非对称质心/推力俯仰偏置根因，在严格隔离的 `fixed_33`（12 飞）数据上完成 `Arm A/B/C/D` 及消融对照的实机 `seed=2026` 与单轴 OOD 评测（新增 37 飞，累计 82 飞）；9 参数本体残差世界模型适配策略 `arm_D_body_res_u50` 在未见 6DOF `seed=2026` 达成 **5/5（100%）安全入靶**（均值 `3.44 m`、耗油 `66.20 kg`、回报 `85.09`）。[验证记录](validation.md#2026-12-08--phase-2-live-ksp-22-and-a2-policy-adaptation-37-additional-flights-82-cumulative)
-- [ ] **沉淀工程化与多种子扩大验证**：将经验证的高 RTT 批量传输与 9 参数本体残差世界模型适配合入正式代码库并补充离线单测，随后按团队冻结的更大规模初态库做多种子正式验收。
+- [x] **沉淀工程化与多种子扩大验证**：已将 `BodyResidualWorldModel` 适配器与高 RTT `BatchedKSPEnv` 合入主代码库并补齐离线单测（159 unittest + 264 pytest 全绿）；完成 3 种子 RQ1/RQ2/RQ3（50 起点四轴 OOD + 独立 20 起点验证选模）及新增 37 飞 0 设施错误实机验证（累计 **119 飞**，3 种子未见 6DOF `15/15` 安全入靶、扩展 10 起点 `9/10` 入靶、极限推力 `0.75×` `3/3` 入靶）。[验证记录](validation.md#2026-12-10--p0-upstreaming-and-p1-3-seed-rq1rq2rq3-study-37-additional-live-ksp-flights-119-cumulative)
+- [ ] **团队决议与最终交付（P2 / P3）**：冻结 `configs/mun_landing.toml` 剩余 `TBD` 并按验收结果翻转 ready 标记，随后制作最终论文图表与 Release 复现归档。

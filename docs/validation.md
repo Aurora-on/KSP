@@ -2,6 +2,66 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-10 — P0 upstreaming and P1 3-seed RQ1/RQ2/RQ3 study (37 additional live KSP flights; 119 cumulative)
+
+### P0 production upstreaming and offline test verification
+
+Two validated adaptation and transport components were upstreamed from prototype scripts into the main packages with offline unit tests:
+- [`agent/src/mun_agent/body_residual.py`](../agent/src/mun_agent/body_residual.py) + CLI [`agent/scripts/adapt_body_residual.py`](../agent/scripts/adapt_body_residual.py) + tests [`agent/tests/test_body_residual.py`](../agent/tests/test_body_residual.py) (`4 passed`: SO(2) yaw invariance, frozen base isolation, exact synthetic 9-parameter recovery, and `load_policy` export round-trip).
+- [`ksp_env/batched.py`](../ksp_env/batched.py) (`BatchedKSPEnv`, `KRPCBatcher`, `KRPCPipeline`, lazily exported from `ksp_env/__init__.py`) + tests [`tests/test_batched_ksp_env.py`](../tests/test_batched_ksp_env.py) (`5 passed`: protobuf batch framing/decoding, error handling, socketpair pipeline burst, and subclass defaults).
+- All 37 live KSP flights below ran directly on `ksp_env.BatchedKSPEnv` with **0 infrastructure errors across all 37 flights**.
+
+### P1 3-seed RQ2 (2×2 factorial) and RQ1 data-efficiency curves (50 held-out test starts)
+
+Using the three independent Apollo `s3_apollo_2_per_m` pretrained seeds (`31, 32, 33`) and strictly stratified tiers of the frozen `fixed_33` real-KSP dataset (`N = 3, 6, 9, 12` flights = `964, 1,929, 2,867, 3,818` real-KSP transitions), all `Arm D` checkpoints were selected exclusively on the disjoint 20-start validation manifest (`agent/runs/apollo-three-seed/validation.json`) and evaluated once on the disjoint 50-start held-out test manifest (`agent/runs/apollo-three-seed/test.json`) under the `fixed_33`-calibrated KSP body-frame plant surrogate (`3` seeds × `50` starts = `150` test flights per arm):
+
+| Arm (3-seed aggregate on 50 held-out test starts, `N=12` real-KSP flights) | Pretrain | Imagination | Safe rate | Safe inside 5 m | Mean miss (m) | Total fuel (kg) | Mean return |
+| --- | :---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| `arm_A_scratch_replay` | No | No | `0.0% ± 0.0%` | `0.0% ± 0.0%` | n/a | n/a | `−111.12 ± 1.83` |
+| `arm_B_scratch_imagine` | No | Yes | `0.0% ± 0.0%` | `0.0% ± 0.0%` | n/a | n/a | `−191.93 ± 4.98` |
+| `zeroshot_s3` (pre-adaptation) | Yes | None | `100.0% ± 0.0%` | `0.0% ± 0.0%` | `8.28 ± 0.33` | `73.4 ± 2.2` | `86.69 ± 0.33` |
+| `arm_C_pretrain_replay` | Yes | No | `100.0% ± 0.0%` | `8.0% ± 5.7%` | `6.85 ± 0.51` | `72.4 ± 2.0` | `87.03 ± 0.29` |
+| `control_A2_frozen` (matched 50 upd, frozen sim WM) | Yes | Frozen WM | `100.0% ± 0.0%` | `32.7% ± 25.3%` | `5.89 ± 1.07` | `65.5 ± 2.3` | `87.91 ± 0.37` |
+| **`arm_D_body_res` (`val`-selected: `u50/u60/u50`)** | **Yes** | **Body-Res WM** | **`100.0% ± 0.0%`** | **`94.0% ± 6.8%`** | **`2.67 ± 0.61`** | **`64.9 ± 2.5`** | **`88.26 ± 0.19`** |
+| *`scripted` reference (same 50 starts)* | *n/a* | *n/a* | *100.0%* | *100.0%* | *1.31* | *76.6* | *86.76* |
+
+Per-seed `arm_D_body_res` held-out test scores: `seed-31` (`u50`): `100%` safe / `98%` in-target / `2.59 m` / `67.4 kg` / `88.02`; `seed-32` (`u60`): `100%` safe / `100%` in-target / `1.96 m` / `65.8 kg` / `88.29`; `seed-33` (`u50`): `100%` safe / `84%` in-target / `3.45 m` / `61.5 kg` / `88.48`.
+
+**RQ1 3-seed data-efficiency curve** (`N` real-KSP flights / transitions → 3-seed mean safe-in-target rate & miss):
+- `N=0` (`0` trans): `Arm A = 0%` safe; `Arm C = 0%` in-target (`8.28 m`); `Arm D = 0%` in-target (`8.28 m`).
+- `N=3` (`964` trans): `Arm A = 0%` safe; `Arm C = 13%` (`6.80 m`); **`Arm D = 84%` in-target (`3.07 m`, exceeds 80% threshold with 3 flights)**.
+- `N=6` (`1,929` trans): `Arm A = 0%` safe; `Arm C = 18%` (`6.29 m`); **`Arm D = 71%` (`4.19 m`)**.
+- `N=9` (`2,867` trans): `Arm A = 0%` safe; `Arm C = 11%` (`6.64 m`); **`Arm D = 89%` (`2.82 m`)**.
+- `N=12` (`3,818` trans): `Arm A = 0%` safe; `Arm C = 8%` (`6.85 m`); **`Arm D = 94%` (`2.67 m`)**.
+
+### P1 3-seed 4-axis RQ3 OOD generalization curves (fast 6DOF simulator, 50 held-out starts)
+
+Evaluating frozen 3-seed `arm_D_body_res` versus zero-shot `S3` across 22 single-axis perturbations (`3,300` test episodes per arm; full curves in local `reports/p1-multiseed-rq123-20261210/p1_multiseed_rq123_summary.json`):
+- **Mass (`0.85×–1.15×`)**: `Arm D` `100%` safe, `90%–94%` safe-in-target (`2.67–2.86 m`) vs zero-shot `0%–3%` (`8.27–8.33 m`).
+- **Inertia (`0.50×–3.00×`)**: `Arm D` `100%` safe at `0.5×–2.0×` (`97% / 94% / 81% / 65%` in-target, `2.46–4.60 m`) and `99%` safe / `38%` in-target at `3.0×` vs zero-shot `0%–20%`.
+- **Thrust (`0.75×–1.25×`)**: `Arm D` `100%` safe across all 6 levels, `69% / 77% / 89% / 94% / 93% / 87%` in-target (`2.67–4.04 m`, return `87.43–89.05`) vs zero-shot `0%–11%` (`8.28–8.55 m`).
+- **Gravity (`0.80×–1.35×`)**: `Arm D` `100%` safe across all 6 levels, `83% / 93% / 94% / 84% / 73% / 59%` in-target (`2.67–4.46 m`, return `87.26–88.60`) vs zero-shot `0%–15%` (`8.27–8.67 m`).
+
+### P1 live KSP 1.12.5 verification (37 additional flights, 10,909 transitions, 0 infra errors; 119 cumulative)
+
+1. **3-seed live KSP unseen 6DOF `seed=2026` (`s2026-000..004`, 15 flights across seeds `31, 32, 33`)**:
+   - `arm_D_body_res_seed31` (`u50`): **5/5 safe, 5/5 (100%) safe-in-target**, `1.88 m` (`0.59, 1.16, 1.98, 2.97, 2.70 m`), `71.66 kg`, `ret=84.58`, `0` infra errors.
+   - `arm_D_body_res_seed32` (`u60`): **5/5 safe, 5/5 (100%) safe-in-target**, `1.57 m` (`1.92, 1.67, 1.35, 2.07, 0.84 m`), `70.91 kg`, `ret=84.98`, `0` infra errors.
+   - `arm_D_body_res_seed33` (`u50`, Phase 2): **5/5 safe, 5/5 (100%) safe-in-target**, `3.44 m` (`2.53, 4.92, 2.24, 3.56, 3.96 m`), `66.20 kg`, `ret=85.09`.
+   - **3-seed live aggregate (15 flights)**: **15/15 (100%) safe, 15/15 (100%) safe-in-target**, mean miss **`2.30 ± 0.82 m`** (`-75.9%` vs zero-shot `9.55 m`), total fuel **`69.59 ± 2.42 kg`** (`-17.5%` vs `scripted` `84.36 kg`), return **`84.88 ± 0.22`** (`+3.39` over `scripted`).
+2. **Expanded 10-start unseen 6DOF live KSP panel (`s2026-000..009`, 20 paired flights, 0 infra errors)**:
+   - Zero-shot `s3_online`: `10/10` safe, **`1/10 (10%)` safe-in-target**, `8.61 m` mean miss, `75.07 kg`, `ret=84.19`.
+   - `arm_D_body_res_seed32`: **`10/10` safe, `9/10 (90%)` safe-in-target**, **`2.32 m` mean miss (`-73.1%`)**, **`70.99 kg`**, **`ret=85.03`**.
+3. **Phase 2 missing-sample backfill (5 flights, 0 infra errors)**:
+   - `control_A2_frozen` (`s2026-000..004` now complete `5/5`): `5/5` safe, `1/5 (20%)` in-target, `7.79 m`, `73.13 kg`, `ret=84.16`.
+   - `arm_D_body_res_u50` OOD `thrust 0.80×` (now complete `3/3`): `3/3` safe, `1/3` in-target, `4.63 m` (vs zero-shot `8.77 m`), `53.53 kg`, `ret=87.24`.
+   - `arm_D_body_res_u50` OOD `gravity 1.25×` (now complete `3/3`): `3/3` safe, `2/3` in-target, `4.32 m` (vs zero-shot `7.73 m`), `65.11 kg`, `ret=86.26`.
+4. **Live KSP extreme multi-point OOD sweep (`33-00/07/10`, 12 paired flights, 0 infra errors)**:
+   - **Thrust `0.75×` (`45 kN`, `-25%` thrust)**: `s3_online` `3/3` safe / `0/3` in-target / `8.87 m` / `57.01 kg` / `86.56` vs **`arm_D_body_res_seed32` `3/3` safe / `3/3 (100%)` in-target / `3.80 m` (`-57.2%`) / `57.21 kg` / `86.67`**.
+   - **Gravity `1.35×` (`2.20 m/s²`, `+35%` gravity)**: `s3_online` `3/3` safe / `1/3` in-target / `8.17 m` / `74.80 kg` / `84.74` vs **`arm_D_body_res_seed32` `3/3` safe / `0/3` in-target / `5.59 m` (`-31.6%`, range `5.32–6.00 m`) / `74.50 kg` / `84.80`**.
+
+After all flights, the remote KSP host was verified restored to `Mun landing-apollo-candidate-140p5-100m-legs` (`GameScene.flight`, `paused=true`, `ut_s=406.26`, `part_count=46`, `gravity_multiplier=1.0`, `active_engine_thrust_limits=[1.0]`). Full archive paths and SHA-256 digests are indexed in local `reports/live-ksp-p1-master-summary-20261210.json` and `reports/live-ksp-p1-final-restore-20261210.json` (**cumulative across all phases: 39 collections, 119 complete live KSP episodes, 36,339 verified transitions**).
+
 ## 2026-12-08 — Phase 2 live KSP 2×2 and A2 policy adaptation (37 additional flights; 82 cumulative)
 
 ### Root-cause diagnosis of zero-shot horizontal landing miss
