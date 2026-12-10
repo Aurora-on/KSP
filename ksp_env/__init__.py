@@ -41,16 +41,23 @@ def __getattr__(name):
         from .gym_env import KSPGymEnv
 
         return KSPGymEnv
+    if name in ("BatchedKSPEnv", "KRPCBatcher", "KRPCPipeline"):
+        from . import batched
+
+        return getattr(batched, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [
     "OBSERVATION_VECTOR_FIELDS",
     "Action",
+    "BatchedKSPEnv",
     "ConfigurationError",
     "EnvConfig",
     "EpisodeDoneError",
     "InfrastructureError",
+    "KRPCBatcher",
+    "KRPCPipeline",
     "KSPConnectionError",
     "KSPEnv",
     "KSPEnvError",
