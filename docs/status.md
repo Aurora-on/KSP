@@ -1,6 +1,6 @@
 # Current status
 
-Last reviewed: 2026-12-10
+Last reviewed on 2026-12-13.
 
 This page is the single current-status entry point. It does not replace the
 task contract, decision log or validation record. Follow the
@@ -12,12 +12,46 @@ task contract, decision log or validation record. Follow the
 - Machine-readable values and readiness flags:
   [`configs/mun_landing.toml`](../configs/mun_landing.toml)
 
+## Research findings and limits
+
+**Retain P1 as the precision baseline.** On the same five new requested
+starts, the seed-32 P1 policy landed closest to the target each time.
+MSmix used less fuel on all five flights, saving 1.52 kg on average at a
+cost of 0.48 m more mean miss. MSanchor led the three-seed simulator
+comparison, but most of its gain came from seed 33. Only seed 32 flew
+in this pilot. MSmix was an exploratory comparison added after simulator
+testing. [Paired KSP flights](validation.md#ksp-pilot-on-five-new-requested-starts)
+and [simulator comparisons](validation.md#matched-simulator-results)
+
+The [flight audit](validation.md#cumulative-live-flight-audit-through-13-december)
+covers **134 completed KSP flights** across all controllers, including training
+data, failures and perturbations. Two results use different denominators.
+
+| Comparison | Safe within 5 m | What varied |
+| --- | ---: | --- |
+| One P1 checkpoint, seed 32 | 14/15 | 15 distinct nominal starts across two batches |
+| Earlier adaptation study | 15/15 | Three training seeds on the same five starts |
+
+Five flights appear in both rows. The seed-32 checkpoint landed safely
+on all 15 starts, with 2.17 m mean miss. The rows cannot be pooled.
+
+| Question | Evidence | Remaining uncertainty |
+| --- | --- | --- |
+| RQ1 · Data efficiency | Under the small KSP budget, both pretrained arms landed safely on their five flights. Neither from-scratch arm landed safely in three attempts. | Simulator hit rates with 3, 6, 9 and 12 training flights were 84%, 71%, 89% and 94%. The minimum KSP budget for a fixed safety rate is unknown. |
+| RQ2 · Imagination | The earlier calibrated simulator gave 8.0% safe in target for replay, 32.7% for imagination with a frozen simulator model and 94.0% with body-frame residual adaptation. | Training schedules and model variants differed. These contrasts do not isolate the effect of imagination alone. |
+| RQ3 · Generalization | Seed 32 landed safely in target on 3/3 KSP flights at 0.75× thrust. At 1.35× gravity it landed safely on 3/3 but missed the target every time. | These stress tests reused adaptation starts. New starts and game tests of mass and inertia remain open. |
+
+See the [KSP adaptation controls](validation.md#strictly-disjoint-real-ksp-22-and-a2-adaptation-results-on-unseen-6dof-seed2026)
+and [December 10 study](validation.md#2026-12-10--p0-upstreaming-and-p1-3-seed-rq1rq2rq3-study-37-additional-live-ksp-flights-119-cumulative).
+The December 13 study re-evaluated P1 in a reconstructed simulator on
+different starts. Compare methods within each study.
+
 ## Apollo simulator and agent
 
 - Apollo S3 at 2 points/m passed the original three-seed qualification. The selected seed-33 round-16 policy and its behavior clone each landed safely within 5 m on all 100 fixed simulator test starts. The policy used 71.92 kg of propellant on average and the clone used 80.68 kg. On a separate 300-start test, the same policy landed safely in target 300 times, averaging 72.30 kg. Both inference exports passed the Fake kRPC transport check and have now completed **45 paired live-KSP flights** across fixed regression (`seed=33`), disjoint unseen 6DOF runtime (`seed=2026`, nonzero ω), and single-axis OOD perturbations (`thrust 0.80×`, `gravity 1.25×`). All three controllers (`s3_online`, `bc_seed33`, `scripted`) landed safely `15/15` (`45/45` total, zero damage); `s3_online` achieved the highest mean return (`84.86`) and lowest total propellant (`69.18 kg` vs `76.15 kg` BC and `77.28 kg` scripted), while both learned policies exhibited an ~8–10 m live-KSP horizontal miss (`1/15` inside 5 m) versus `14/15` (`2.16 m`) for `scripted`. [Live KSP results](validation.md#2026-12-08--live-ksp-apollo-craft-audit-45-flight-zero-shot-and-ood-paired-evaluation)
 - On 27 nominal live-KSP flights (`7,585` one-step and `7,478` five-step airborne windows), the calibrated Apollo 6DOF simulator matched real KSP to `0.98 cm` position, `5.48 mm/s` velocity, `0.50 g` fuel, and `0.0168°` attitude at 1 step (`2.38 cm` / `0.368°` at 5 steps). [27-flight parity](validation.md#2026-12-08--27-flight-apollo-6dof-simulator-airborne-replay-parity)
 - Cross-seed real-KSP world-model adaptation (`fixed_33` 12 flights / `3,818` transitions → unseen 6DOF `runtime_s2026` 15 flights / `5,226` transitions) showed that zero-shot simulator world models misclassified KSP's landing-leg touchdown transient (`W4 = 1/15`) and drifted in near-ground tilt (`2.13–2.33°` at 15 steps), whereas fine-tuning `S1` with the A1 fallback recipe (`3k`, `lr=3e-4`, `src=0.2`) passed `W2` (`0.162 m/s`, `0.89°`), raised `W4` hits to `15/15`, held `W5 = 15/15`, cut 32-step near-ground tilt error `4.2×` (`12.89° → 3.09°`), and beat matched 3k-update KSP-only scratch training by `2.24×–3.79×`. [Cross-seed world-model study](validation.md#2026-12-08--cross-seed-real-ksp-world-model-pretraining-and-adaptation-study)
-- Four pretraining/imagination combinations plus `A2` real-KSP policy adaptation have now been completed with **production upstreamed modules (`mun_agent.body_residual`, `ksp_env.batched`)**, **3-seed RQ1/RQ2/RQ3 suites**, and **119 cumulative verified live-KSP 1.12.5 flights (`36,339` transitions across `39` collections)**. Across three independent pretrained seeds (`31, 32, 33`) trained strictly on the frozen `fixed_33` real-KSP set (`12` flights) and selected on an independent 20-start validation manifest, `arm_D_body_res` achieved **15/15 (100%) safe-in-target** live on unseen 6DOF `seed=2026` (`2.30 ± 0.82 m` mean error, `-75.9%` vs zero-shot; `69.59 ± 2.42 kg` fuel, `-17.5%` vs `scripted`; `84.88 ± 0.22` return), **9/10 (90%) safe-in-target** (`2.32 m`) on an expanded 10-start unseen 6DOF live panel (vs `1/10`, `8.61 m` zero-shot), **84%–94%** 3-seed safe-in-target from just `3–12` real-KSP flights (RQ1), and consistent gains across 4-axis simulator OOD (`mass`, `inertia`, `thrust`, `gravity`) plus live KSP multi-point OOD (`thrust 0.75×–0.80×`, `gravity 1.25×–1.35×`; `3/3` in-target at `0.75×` thrust with `3.80 m` miss). [P0/P1 3-seed results](validation.md#2026-12-10--p0-upstreaming-and-p1-3-seed-rq1rq2rq3-study-37-additional-live-ksp-flights-119-cumulative)
+- The agent uses [body-frame residual adaptation](../agent/src/mun_agent/body_residual.py) and a [batched kRPC adapter](../ksp_env/batched.py). Multiscale fitting reduced prediction drift on both historical and fresh flights. For the next comparison, keep the 64-step imagination horizon and select checkpoints on independent development starts. [Model checks](validation.md#airborne-world-model-checks) and [training comparisons](validation.md#matched-simulator-results)
 
 ## KSP integration
 
@@ -77,8 +111,8 @@ task contract, decision log or validation record. Follow the
 
 ## Open blockers
 
-- Live-KSP craft identity (`阿卡佩罗-登录器`, 46 parts, part-name SHA-256 `d8c2d16d...`), all 7 registered saves, production upstreaming of `mun_agent.body_residual` and `ksp_env.batched` with offline unit tests, and 3-seed RQ1/RQ2/RQ3 evaluations across **119 cumulative live KSP flights** (including `15/15` 3-seed live safe-in-target on unseen 6DOF `seed=2026`, `9/10` on the expanded 10-start live panel, and multi-point live thrust/gravity OOD sweeps) are complete.
-- Formal team freeze of the remaining `TBD` fields in `configs/mun_landing.toml` (`[observation].normalization`, exact `[experiment]` budgets/seed count, and `[evaluation].ood_ranges`) and flipping readiness flags (`initial_state_ready`, `success_thresholds_ready`, `reset_step_validated`) remain open team decisions.
+- The seed-33 checkpoint used for the earlier KSP panel differs from the archived P1 simulator checkpoint. Keep their results separate until the same artifact has been tested in both environments. [Checkpoint audit](validation.md#cumulative-live-flight-audit-through-13-december)
+- The team still needs to fix normalization, experiment budgets, seed count and evaluation perturbation ranges. The three [readiness flags](../configs/mun_landing.toml) remain false pending the corresponding checks.
 - Low-altitude `Debug.set_position` on Apollo (5–20 m) still yields a zero-mass vessel in kRPC 0.7.0; runtime initial states remain in the `80–120 m` envelope.
 
 Work items and dependencies: [todo.md](todo.md)  

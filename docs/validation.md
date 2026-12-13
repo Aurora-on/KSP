@@ -2,6 +2,86 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-13 — Apollo policy optimization and fresh KSP pilot
+
+This exploratory study used code revision `5662e4e` on 12–13 December. The task settings and released policies are unchanged. P1 refers to the archived policy adapted with the nine-parameter body-frame residual model. The study compared it with MSanchor (multiscale fitting plus an action penalty) and MSmix (multiscale fitting plus physical randomization during training). See the [current interpretation](status.md#research-findings-and-limits) and the [offline verification instructions](#offline-verification-of-the-december-13-study).
+
+### KSP pilot on five new requested starts
+
+The three seed-32 policies flew in order on the same requested starts `26121200` through `26121204`, at nominal gravity and thrust. The team selected MSanchor on simulator development results before testing. MSmix was added after inspecting simulator test results and is exploratory. The game received unmodified policy outputs. Recomputing actions with the recorded observations and contacts matched all 4,663 applied actions exactly. The registered save was reloaded and verified paused with 46 parts, 4,858.5 kg, normal gravity and full engine limit after each group.
+
+| Policy | SHA-256 prefix | Safe | Safe within 5 m | Mean miss (m) | Worst miss (m) | Mean touch speed (m/s) | Mean total fuel (kg) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| P1 | `8a12fd757b87` | 5/5 | 5/5 | 1.863 | 3.428 | 0.962 | 67.929 |
+| MSanchor | `8a47650da90b` | 5/5 | 4/5 | 3.939 | 5.007 | 0.785 | 75.777 |
+| MSmix | `158095c2840e` | 5/5 | 5/5 | 2.339 | 3.498 | 0.995 | 66.411 |
+
+P1 landed closest to the target on every start. MSmix used less fuel on every start, saving 1.519 kg on average with 0.476 m higher mean error. MSanchor reduced mean touchdown speed by 0.178 m/s and used 7.848 kg more than P1. Miss is horizontal distance at first contact. Means cover safe flights. Total fuel includes main engine and RCS consumption.
+
+- **Scoring.** Every completed outcome counted. MSanchor at `26121200` missed by 5.006907 m from the target center, just outside the 5 m limit. The unrounded value determined the result.
+- **Interrupted attempts.** The first two P1 flights on 12 December were retained. A manual interruption on `26121202` and five clock errors (`tick_timeout`) produced no complete outcomes. Only those attempts were repeated. The first MSmix attempt at `26121202` had all four legs down at the last recorded tick but lacked a complete stability check.
+- **Local audit files.** `live/live_plan_1213.json`, `live/flights.csv`, `live/results.json` and `live/infrastructure.csv`.
+
+Observed reset positions differed from the paired P1 observations by 0.231 m on average for MSanchor and 0.365 m for MSmix (maximum across all policy pairs 0.744 m). The reconstructed simulator evaluated each policy from all 15 observations, yielding mean misses of P1 2.635 m, MSanchor 3.347 m, MSmix 2.610 m. Pooling the observed starts across all three policies shifted the simulated MSmix minus P1 mean miss difference by −0.012 m. This sensitivity check in `live/reset_sensitivity.json` cannot establish the causal effect of game resets. Five requested starts, one seed and a fixed flight order limit claims about game transfer.
+
+### Cumulative live-flight audit through 13 December
+
+The three earlier live collection indexes (45 + 37 + 37 flights) and the 15 new completed flights cover 54 distinct replay archives, 134 completed episodes and 41,002 transitions. All 54 replay hashes and 54 collection-metadata hashes matched the indexes. These counts include training data, baseline and perturbation flights, and six crashes in the two from-scratch groups. Reanalysis of prior flights does not add episodes.
+
+The same seed-32 P1 checkpoint (`8a12fd757b87`) flew on 15 distinct nominal requested starts outside the adaptation data, comprising `runtime-s2026-000..009` and `26121200..04`. Pooling the 10 earlier and five new starts gives 15/15 safe and 14/15 safe within 5 m, with a mean miss of 2.168 m and mean total fuel of 69.974 kg. Only `runtime-s2026-008` missed the target (6.502 m). This descriptive tally overlaps the earlier three-seed, five-start panel on five seed-32 flights. The panels must not be added together. The seed-33 checkpoint in that earlier flight panel (`fc786f57`) differs from the archived P1 simulator checkpoint (`3bb24e6e`).
+
+### Matched simulator results
+
+Adaptation reused the same 12 training flights (3,818 transitions from four starts and three controllers) and the original simulator replay. The original proxy implementation was unavailable. The reconstruction applied the documented +0.055 body-X RCS bias to the simulated plant only. P1 was evaluated anew. The December 10 and December 13 rates use different simulator panels.
+
+Using separate development, test and generalization draws from root `12122026`, the study checked 828 new policy snapshots plus three archived P1 checkpoints on 50 development starts, selecting per seed by safety, safe-in-target rate, worst-decile safe miss, mean safe miss and total fuel, then earlier update. All 24 methods used the same 100 new test starts per seed (7,200 episodes). The methods shown below were all 300/300 safe. The shifted hit rate averages 18 non-nominal single-axis settings equally on a separate 100 starts. The worst-decile column averages the ten largest safe misses per seed across three seeds.
+
+| Method | Hits by seed 31, 32, 33 | Safe within 5 m | Mean miss (m) | Worst 10% mean (m) | Total fuel (kg) | Shifted hit rate |
+|---|---:|---:|---:|---:|---:|---:|
+| P1 | 98, 99, 79 | 276/300 | 2.813 | 5.408 | 65.162 | 81.15% |
+| H64 | 99, 97, 89 | 285/300 | 2.329 | 5.051 | 66.324 | 83.37% |
+| M0 | 99, 99, 90 | 288/300 | 2.273 | 5.007 | 66.182 | 83.57% |
+| M3 | 98, 95, 96 | 289/300 | 2.254 | 5.104 | 65.542 | 83.46% |
+| M4 | 99, 98, 94 | 291/300 | 2.240 | 5.022 | 65.608 | 83.80% |
+| Anchor | 99, 96, 99 | 294/300 | 2.590 | 4.423 | 72.063 | 86.63% |
+| MSanchor | 99, 97, 99 | 295/300 | 2.367 | 4.190 | 71.990 | 88.80% |
+| MSmix | 99, 98, 96 | 293/300 | 2.200 | 4.914 | 65.703 | 84.39% |
+| DRmix | 99, 97, 89 | 285/300 | 2.387 | 5.191 | 66.034 | 82.85% |
+
+H64 retrains the policy with P1 residual parameters. M0–M4 refit the nine residuals with 8, 16, 32, multiscale or staged losses. Anchor penalizes deviation from the frozen S3 actor by 25 times mean squared action difference. DRmix randomizes mass, inertia, thrust and gravity in imagination. MSanchor and MSmix combine M3 with the respective modifications.
+
+- **Training seed matters.** MSanchor gained 6.33 percentage points against P1 and used 6.83 kg more. The hit-count changes by seed were +1, −2 and +20. The paired 95% percentile interval (+3.33 to +9.67 percentage points) used 20,000 resamples of shared starts conditional on the three trained seeds. It does not capture uncertainty across seeds or transfer to KSP.
+- **Sensitivity to the plant.** At +0.075 bias P1, MSanchor and MSmix scored 89.0%, 56.7% and 75.3%. At 3× inertia they scored 37.0%, 48.7% and 46.7%. The bias checks are separate from the 18 physical shifts. Local sources include `selection.json`, `test.json`, `sim/paired.json`, `ood.json` and `tables/`.
+
+#### Imagination horizon and checkpoint selection
+
+The table reports simulator safe-in-target rates. Each row compares the same 100 starts across all listed schedules and three training seeds. Selection used development starts only.
+
+| Panel and budget per seed | 8 steps | 16 steps | 32 steps | 64 steps | Increasing | Cycling |
+|---|---:|---:|---:|---:|---:|---:|
+| Main, development-selected | 0.0% | 2.7% | 34.0% | 95.0% | — | — |
+| Main, 491,520 imagined transitions | 0.0% | 5.3% | 48.0% | 71.7% | — | — |
+| Separate, 245,760 imagined transitions | — | — | 25.3% | 88.3% | 44.7% | 17.0% |
+| Separate, development-selected | — | — | 26.0% | 93.0% | 44.7% | 17.0% |
+
+Each update used 128 starting states. The main fixed-budget runs used 480, 240, 120 and 60 updates respectively. On the separate panel (`12122027`), the fixed-budget 64-step arm used 30 updates and the other three used 60. Both variable schedules used the same number of updates at each length. Selected checkpoints can differ in cost. On the main panel, actor bootstrap at 32 steps achieved 12.7%. At 64 steps, learning rates of 0.00002 and 0.00001 gave 77.7% and 23.3%. See `sim/test_matched.json`, `sim/matched_updates.json` and `dynamic/`.
+
+### Airborne world-model checks
+
+The development panel comprised 15 archived replays. On 10 held-out replays from five other starts, M3 (equal losses at steps 1, 8, 16 and 32) reduced 64-step mean velocity-vector error from 1.210 to 1.061 m/s and absolute tilt error from 19.31° to 16.25° vs M0. In the 15 fresh flights above, the same comparison gave 1.041 to 0.893 m/s and 17.42° to 14.06°. These are overlapping pre-contact windows with recorded actions and no state feedback. See `wm/wm_results.json` and `live/prediction.json`.
+
+On history-eligible held-out windows an AR(8) predictor of angular acceleration residuals reduced M3 velocity error at step 64 from 1.045 to 0.892 m/s. Training policies with these forecasts gave mixed results on 100 other starts (`12122028`). M3 without and with history scored 78.7% and 76.7% at update 60 and 93.7% each after development selection. MSanchor scored 95.7% and 94.7% at update 60 and 98.0% and 98.3% after selection. The actor interface was unchanged. See `history/summary.json` and `ar_policy/results.json`.
+
+### Offline verification of the December 13 study
+
+The local study bundle has SHA-256 `752b562768b8246cb54e114069b7c4efe3420ab2d7048079a7a1c243c9cf8e47`. With the unpacked bundle, run the following from its parent directory using Python 3. The verifier uses the standard library and does not contact KSP.
+
+```sh
+python3 Mun_1213/verify_bundle.py
+```
+
+It checks file hashes, the three flight checkpoints, the new 15-flight summary and the 7,200 primary simulator episodes. The cumulative audit additionally requires the three earlier local collection indexes and their original archives. Repeating training requires the prior S3 checkpoints, simulator replay and frozen KSP training data. These artifacts and the local study scripts under `reports/opt1212/` are outside Git.
+
 ## 2026-12-10 — P0 upstreaming and P1 3-seed RQ1/RQ2/RQ3 study (37 additional live KSP flights; 119 cumulative)
 
 ### P0 production upstreaming and offline test verification

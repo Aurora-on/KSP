@@ -1,9 +1,17 @@
 # KSP
 World Models for Lunar Landing in Kerbal Space Program
 
-世界模型课程项目，目标是在 **Mun 动力下降着陆**任务中研究预训练、想象中的策略更新和物理参数泛化。仓库包含独立六自由度模拟器、任务约定和 KSP 诊断工具。
+世界模型课程项目，目标是在 **Mun 动力下降着陆**任务中研究预训练、想象中的策略更新和物理参数泛化。仓库包含六自由度模拟器、世界模型和策略训练代码，以及 KSP 自动试飞与评估工具。
 
 当前状态见 [`docs/status.md`](docs/status.md)，文档职责和修改入口见 [`docs/doc-map.md`](docs/doc-map.md)。模拟器结果、KSP 证据和任务校准细节分别记录在[验证记录](docs/validation.md)、[任务契约](docs/task-spec.md)和[环境接口](docs/ksp-env.md)。
+
+## 研究进展
+
+我们用少量 KSP 飞行回放修正世界模型中的俯仰偏差，再用模型预测的轨迹更新着陆策略。游戏试飞时，策略网络直接输出控制动作。[从模拟器迁移到 KSP 的偏差诊断](docs/validation.md#root-cause-diagnosis-of-zero-shot-horizontal-landing-miss)
+
+- **当前策略**　在最新的配对试飞中，原适配策略 P1 在每个起点都离靶心最近。MSmix 每次都更省料，适合作为节油备选。[游戏内对照](docs/validation.md#ksp-pilot-on-five-new-requested-starts) · [同一权重的跨批次结果](docs/validation.md#cumulative-live-flight-audit-through-13-december)
+- **训练结论**　多尺度损失降低了长时预测误差，固定 64 步想象在等计算步数的对照中表现最好。预测更准的模型仍需通过游戏试飞检验。[世界模型预测](docs/validation.md#airborne-world-model-checks) · [模拟器对照](docs/validation.md#matched-simulator-results)
+- **验证边界**　现有结果支持标准工况下的试飞。高重力下的落点精度、跨种子复验和正式验收仍待完成。[研究问题与后续验证](docs/status.md#research-findings-and-limits)
 
 ## Proposal 对应的研究问题
 
@@ -18,7 +26,7 @@ World Models for Lunar Landing in Kerbal Space Program
 - 智能体支持模拟器演示采集、回合回放、确定性残差模型拟合、事件与回报诊断、垂直及完整六自由度策略的采集与想象训练、固定清单评估、多种子报告及 RSSM 对照。[安装与使用说明](agent/README.md)
 - [六自由度着陆模拟器](simulator/README.md)：变质量动力学、RCS 姿态控制、Gymnasium 接口、脚本控制器、可复现初态与参数扫描；仓库版稳定窗口为 5 s。
 - KSP 1.12.5 + kRPC 0.7.0 的只读诊断、遥测记录及显式灯光控制测试。
-- `ksp_env/` 支持单帧诊断、按游戏时间保持动作、逐帧触地遥测、临时接触/稳定状态、debug 低空快照创建和 `KSPGymEnv` Gymnasium 封装；真实 KSP 已有脚本着陆、触地时序和结构损伤回归，学习策略的配对试飞待完成。[KSP 环境接口](docs/ksp-env.md)
+- `ksp_env/` 支持单帧诊断、按游戏时间保持动作、逐帧触地遥测、临时接触/稳定状态、debug 低空快照创建和 `KSPGymEnv` Gymnasium 封装。已在 KSP 完成脚本着陆、触地时序和结构损伤回归，以及学习策略的配对试飞。[KSP 环境接口](docs/ksp-env.md)
 - Python 3.12–3.14 环境配置，固定版本的 NumPy、SciPy、Gymnasium、PyTorch、Matplotlib。
 - 完全离线的依赖、CPU/MPS 运算和本地插件文件检查。
 - Mun 任务定性契约：固定重力和平坦站点，随机初始位置/速度/姿态，RCS + 主发动机控制，5 s 稳定性窗口；初态分布、10 Hz 控制、90 s 时限、触地上限和 5 m 靶区已冻结。最终飞船已选定为 Apollo-like；两级着陆器保留为标定历史候选，两者各有一个本地基础快照。已记录 Apollo 飞船及基座的哈希、靶点坐标、机体系映射和支腿净空测量。正式训练与测试初态库仍待冻结。
@@ -113,5 +121,5 @@ simulator/     可独立安装的 6DOF 预训练模拟器、测试、接口文�
 - 观测、动作或数据格式变更时，先更新契约文档，再改代码。
 - 每两周按开发顺序中的验收节点做一次集成检查。
 
-下一步是复核 Apollo 基座，冻结独立初态库与真实交互预算，并在相同 KSP 初态上比较脚本、克隆和纯 S3 学习策略。详见 [任务契约](docs/task-spec.md)、[开发顺序](docs/roadmap.md) 与 [仓库接入说明](simulator/docs/REPOSITORY_INTEGRATION.md)。各组的具体待办见 [分组待办](docs/todo.md)。仓库尚未指定开源许可证。
+下一步是冻结正式初态库和交互预算，在独立起点上复验不同训练种子和物理扰动下的表现。详见 [任务契约](docs/task-spec.md)、[开发顺序](docs/roadmap.md) 与 [仓库接入说明](simulator/docs/REPOSITORY_INTEGRATION.md)。各组的具体待办见 [分组待办](docs/todo.md)。仓库尚未指定开源许可证。
 
