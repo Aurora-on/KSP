@@ -17,6 +17,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Check Python syntax
         run: python -m compileall -q ksp_env scripts tests
+      - name: Install the kRPC client for offline transport tests
+        run: python -m pip install -c requirements/runtime.txt krpc
       - name: Test offline readiness rules
         run: python -m unittest discover -s tests -v
       # Scientific packages and a live KSP installation are validated locally.

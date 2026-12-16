@@ -46,6 +46,7 @@ from ksp_env.episode import (
     tilt_deg,
     update_episode,
 )
+from ksp_env.tick_sync import TickSync, sample_groups
 from ksp_env.frames import (
     SURFACE_TO_TARGET,
     inverse_transform_body_angular_velocity,
@@ -92,28 +93,6 @@ def _try_pop_response(rpc_conn: Any) -> KRPC_pb2.Response | None:
     return Decoder.decode_message(data, KRPC_pb2.Response)
 
 
-def _drain_pending_heartbeats(conn: Any) -> None:
-    pending = getattr(conn, "_pending_hb_responses", 0)
-    if pending <= 0:
-        return
-    with conn._rpc_connection_lock:
-        pending = getattr(conn, "_pending_hb_responses", 0)
-        for _ in range(pending):
-            conn._rpc_connection.receive_message(KRPC_pb2.Response)
-        conn._pending_hb_responses = 0
-
-
-def _get_hold_tick_heartbeat_bytes(conn: Any) -> bytes:
-    hb_bytes = getattr(conn, "_hold_tick_heartbeat_bytes", None)
-    if hb_bytes is None:
-        hb = KRPCBatcher(conn)
-        with hb:
-            conn.krpc.hold_tick()
-        hb_bytes = Encoder.encode_message_with_size(hb.request)
-        conn._hold_tick_heartbeat_bytes = hb_bytes
-    return hb_bytes
-
-
 class KRPCBatcher:
     """Coalesce consecutive kRPC stub invocations into one KRPC.Request round-trip."""
 
@@ -147,11 +126,7 @@ class KRPCBatcher:
         if not self.request.calls:
             return []
         with self.conn._rpc_connection_lock:
-            pending = getattr(self.conn, "_pending_hb_responses", 0)
             self.conn._rpc_connection.send_message(self.request)
-            for _ in range(pending):
-                self.conn._rpc_connection.receive_message(KRPC_pb2.Response)
-            self.conn._pending_hb_responses = 0
             response = self.conn._rpc_connection.receive_message(KRPC_pb2.Response)
         return _decode_batch_response(self.conn, response, self.return_types)
 
@@ -162,6 +137,7 @@ class KRPCPipeline:
     def __init__(self, conn: Any):
         self.conn = conn
         self.batches: list[KRPCBatcher] = []
+        self.response_deadline: float | None = None
 
     def add_batch(self) -> KRPCBatcher:
         batch = KRPCBatcher(self.conn)
@@ -169,63 +145,42 @@ class KRPCPipeline:
         return batch
 
     def execute_raw(self, *, keep_tick_held: bool = False) -> list[tuple[KRPCBatcher, KRPC_pb2.Response]]:
+        if keep_tick_held:
+            # kRPC 0.7 rejects HoldTick while this client already holds the tick.
+            # Sending a duplicate and discarding its reply cannot renew a hold.
+            raise ValueError("kRPC cannot renew a tick with a second HoldTick")
         active = [b for b in self.batches if b.request.calls]
         if not active:
             return []
         payload = b"".join(Encoder.encode_message_with_size(b.request) for b in active)
-        hb_bytes = _get_hold_tick_heartbeat_bytes(self.conn) if keep_tick_held else b""
-
         with self.conn._rpc_connection_lock:
             rpc_conn = self.conn._rpc_connection
             sock = rpc_conn._socket
-            pending_discard = getattr(self.conn, "_pending_hb_responses", 0)
-            total_needed = pending_discard + len(active)
             received: list[KRPC_pb2.Response] = []
-            new_hb = 0
-
-            rpc_conn.send(payload)
-            last_send = time.monotonic()
-            next_hb_delay = 0.36
-
-            while len(received) < total_needed:
-                msg = _try_pop_response(rpc_conn)
-                if msg is not None:
-                    received.append(msg)
-                    continue
-                if keep_tick_held:
-                    wait_s = max(0.01, next_hb_delay - (time.monotonic() - last_send))
-                else:
-                    wait_s = 30.0
-                ready, _, _ = select.select([sock], [], [], wait_s)
-                if ready:
+            deadline = time.monotonic() + 30.
+            if self.response_deadline is not None:
+                deadline = min(deadline, self.response_deadline)
+            if time.monotonic() >= deadline:
+                raise TickError("step exceeded its wall-clock timeout before dispatch")
+            try:
+                rpc_conn.send(payload)
+                while len(received) < len(active):
+                    msg = _try_pop_response(rpc_conn)
+                    if msg is not None:
+                        received.append(msg)
+                        continue
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not select.select([sock], [], [], remaining)[0]:
+                        raise TimeoutError("kRPC pipeline did not return all responses before its deadline")
                     data = sock.recv(8192)
                     if not data:
-                        raise OSError("Connection closed")
+                        raise ConnectionError("connection closed during kRPC pipeline")
                     rpc_conn._buffer += data
-                    while len(received) < total_needed:
-                        msg = _try_pop_response(rpc_conn)
-                        if msg is None:
-                            break
-                        received.append(msg)
-                if (
-                    keep_tick_held
-                    and len(received) < total_needed
-                    and (time.monotonic() - last_send) >= next_hb_delay
-                ):
-                    rpc_conn.send(hb_bytes)
-                    last_send = time.monotonic()
-                    next_hb_delay = 0.24
-                    new_hb += 1
-
-            while new_hb > 0:
-                msg = _try_pop_response(rpc_conn)
-                if msg is None:
-                    break
-                new_hb -= 1
-            self.conn._pending_hb_responses = new_hb
-
-        responses = received[pending_discard:]
-        return list(zip(active, responses, strict=True))
+            except BaseException:
+                # An incomplete reply must never be mistaken for a future one.
+                sock.close()
+                raise
+        return list(zip(active, received, strict=True))
 
     def execute(self, *, keep_tick_held: bool = False) -> list[list[Any]]:
         return [
@@ -243,11 +198,13 @@ class BatchedKSPEnv(KSPEnv):
         *,
         enable_reward: bool | None = True,
         max_reset_attempts: int = 5,
+        tick_sync: TickSync | None = None,
         altitude_offset_m: float = 46.0,
         vertical_velocity_offset_m_s: float = 4.2,
     ):
         super().__init__(config, enable_reward=enable_reward)
         self.max_reset_attempts = max_reset_attempts
+        self.tick_sync = tick_sync
         self.altitude_offset_m = altitude_offset_m
         self.vertical_velocity_offset_m_s = vertical_velocity_offset_m_s
         self.last_reset_attempts: list[dict] = []
@@ -266,7 +223,6 @@ class BatchedKSPEnv(KSPEnv):
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ResetError("reset timeout_s must be a positive number")
         self._invalidate_handles()
-        _drain_pending_heartbeats(conn)
         started = time.monotonic()
         loads_before = int(conn.krpc.game_state_loads)
         try:
@@ -612,7 +568,9 @@ class BatchedKSPEnv(KSPEnv):
                 vals, h, main_names, rcs_names, episode, expected_ut=ut
             )
             return sample
-        except Exception:
+        except Exception as exc:
+            if self.tick_sync is not None and isinstance(exc, TickError):
+                raise
             # Fallback (e.g. if a cached leg object was destroyed on high-energy impact)
             self._ensure_handles(vessel, refresh_legs=True)
             return super()._tick_sample(conn, vessel, ut, episode)
@@ -900,7 +858,6 @@ class BatchedKSPEnv(KSPEnv):
         self._last_held_raw = None
         self._session_ut = None
         try:
-            _drain_pending_heartbeats(conn)
             with KRPCBatcher(conn) as b:
                 if self._controlled_vessel is not None and self._handles is not None and self._handles["vessel"] == self._controlled_vessel:
                     ctrl = self._handles["control"]
@@ -940,7 +897,7 @@ class BatchedKSPEnv(KSPEnv):
                 main_names = self._main_engine_fuel_resources()
                 rcs_names = self._rcs_resource_names()
                 self._tick_held = True
-                # Pipeline unpause + physics-tick hold + initial telemetry in 1 TCP RTT with keepalive
+                # Pipeline unpause + physics-tick hold + initial telemetry in 1 TCP RTT
                 pipe = KRPCPipeline(conn)
                 with pipe.add_batch():
                     conn.krpc.paused = False
@@ -1070,6 +1027,10 @@ class BatchedKSPEnv(KSPEnv):
                     if interval is None
                     else max(1, min(25, int(round(interval / est_dt))))
                 )
+                sync = self.tick_sync
+                if sync is not None:
+                    first_burst = sync.start_step(interval)
+                    est_dt = sync.physics_dt_s
                 first_iteration = True
 
                 while True:
@@ -1101,7 +1062,7 @@ class BatchedKSPEnv(KSPEnv):
                                 and sample.clearance_m is not None
                                 and safe_airborne_floor_m < sample.clearance_m < 1900.0
                             )
-                            or already_stabilizing_safely
+                            or (sync is None and already_stabilizing_safely)
                         )
                         and sample.horizontal_error_m < 900.0
                         and observation.main_engine_fuel > 5.0
@@ -1110,12 +1071,15 @@ class BatchedKSPEnv(KSPEnv):
 
                     def _make_head_batch(target_pipe: KRPCPipeline, is_first: bool) -> None:
                         with target_pipe.add_batch():
-                            if is_first:
+                            if is_first or sync is not None:
                                 conn.space_center.ut
+                            if is_first:
                                 self._queue_write_action(h, action, unpause=False)
                             conn.krpc.next_tick()
 
-                    if lightweight_intermediate or burst_ticks == 1:
+                    if sync is not None:
+                        sub_plans = [(True, modes) for modes in sample_groups(burst_ticks, lightweight_intermediate)]
+                    elif lightweight_intermediate or burst_ticks == 1:
                         sub_plans: list[tuple[bool, list[str]]] = [
                             (
                                 True,
@@ -1141,7 +1105,10 @@ class BatchedKSPEnv(KSPEnv):
                     had_fallback = False
 
                     for include_head, sub_modes in sub_plans:
+                        if time.monotonic() >= deadline:
+                            raise TickError("step exceeded its wall-clock timeout before next group")
                         sub_pipe = KRPCPipeline(conn)
+                        sub_pipe.response_deadline = deadline
                         if include_head:
                             _make_head_batch(sub_pipe, is_first_head)
                         for t_mode in sub_modes:
@@ -1155,16 +1122,21 @@ class BatchedKSPEnv(KSPEnv):
                                 else:
                                     self._queue_tick_telemetry(h, main_names, rcs_names)
 
-                        pairs = sub_pipe.execute_raw(keep_tick_held=False)
+                        if sync is not None:
+                            pairs = sync.exchange(sub_pipe, ut, sub_modes, write_action=is_first_head)
+                        else:
+                            pairs = sub_pipe.execute_raw()
                         telem_pairs = pairs
                         if include_head:
                             head_batch, head_resp = pairs[0]
                             head_vals = _decode_batch_response(
                                 conn, head_resp, head_batch.return_types
                             )
-                            if is_first_head:
+                            if is_first_head or sync is not None:
                                 pre_ut = float(head_vals[0])
-                                if pre_ut != ut:
+                                if sync is not None:
+                                    sync.check(ut, pre_ut, "boundary")
+                                elif pre_ut != ut:
                                     raise TickError(
                                         f"tick hold expired before applying controls (expected {ut}, got {pre_ut})"
                                     )
@@ -1179,7 +1151,7 @@ class BatchedKSPEnv(KSPEnv):
                                     conn, t_resp, t_batch.return_types
                                 )
                                 next_ut = float(u_vals[0])
-                                tick_dt = next_ut - ut
+                                tick_dt = next_ut - ut if sync is None else sync.check(ut, next_ut, "ut_only")
                                 if tick_dt <= 0 or not math.isfinite(tick_dt):
                                     raise TickError(
                                         f"physics tick did not advance game UT by a finite duration: {tick_dt:g} s"
@@ -1205,7 +1177,9 @@ class BatchedKSPEnv(KSPEnv):
                                 next_ut, scene_after, active_after, raw = self._decode_tick_telemetry(
                                     telem_vals, h, main_names, rcs_names, episode, expected_ut=None
                                 )
-                            except Exception:
+                            except Exception as exc:
+                                if sync is not None and isinstance(exc, TickError):
+                                    raise
                                 had_fallback = True
                                 with KRPCBatcher(conn) as fb:
                                     conn.space_center.ut
@@ -1213,7 +1187,7 @@ class BatchedKSPEnv(KSPEnv):
                                     conn.space_center.active_vessel
                                 fb_ut, fb_scene, active = fb.execute()
                                 next_ut = float(fb_ut)
-                                tick_dt = next_ut - ut
+                                tick_dt = next_ut - ut if sync is None else sync.check(ut, next_ut, "fallback")
                                 if tick_dt <= 0 or not math.isfinite(tick_dt):
                                     raise TickError(f"physics tick did not advance UT: {tick_dt:g} s")
                                 ticks += 1
@@ -1236,7 +1210,7 @@ class BatchedKSPEnv(KSPEnv):
                                 update_episode(episode, sample, observation, tick_dt, safety, horizon)
                                 break
 
-                            tick_dt = next_ut - ut
+                            tick_dt = next_ut - ut if sync is None else sync.check(ut, next_ut, "full")
                             if tick_dt <= 0 or not math.isfinite(tick_dt):
                                 raise TickError(
                                     f"physics tick did not advance game UT by a finite duration: {tick_dt:g} s"
@@ -1272,6 +1246,11 @@ class BatchedKSPEnv(KSPEnv):
                     tolerance = min(last_tick_dt / 4, ticks * math.ulp(ut) + interval * 2**-24)
                     if ut - start >= interval - tolerance:
                         break
+                if sync is not None and not episode.done and not lost_vessel:
+                    if ticks != first_burst or (interval is not None and not math.isclose(
+                            ut - start, interval, rel_tol=0., abs_tol=max(1e-8, 8 * math.ulp(start)))):
+                        raise TickError(f"incomplete fixed control step: got {ticks} of {first_burst} ticks "
+                                        f"over {ut - start:.9g} s")
             else:
                 # Zero-duration terminal delivery: still verify hold did not expire
                 if self._read_ut(conn) != ut:
