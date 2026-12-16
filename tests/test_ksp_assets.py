@@ -16,10 +16,10 @@ class KSPAssetManifestTests(unittest.TestCase):
         with MANIFEST.open("rb") as handle:
             cls.manifest = tomllib.load(handle)
 
-    def test_both_candidate_bases_are_declared(self):
+    def test_candidate_bases_and_ood_variants_are_declared(self):
         self.assertEqual(self.manifest["selected_base"], "apollo")
         bases = self.manifest["base"]
-        self.assertEqual(set(bases), {"two_stage", "apollo"})
+        self.assertEqual(set(bases), {"two_stage", "apollo", "ood_I", "ood_W"})
         for name, base in bases.items():
             with self.subTest(base=name):
                 self.assertTrue(base["save_name"])
@@ -27,6 +27,12 @@ class KSPAssetManifestTests(unittest.TestCase):
                 self.assertRegex(base["save_sha256"], r"^[0-9a-f]{64}$")
                 self.assertEqual(base["legs"], {"count": 4, "deployed": True})
                 self.assertTrue(base["gear"])
+                if name in {"ood_I", "ood_W"}:
+                    self.assertFalse(base["fill_resources"])
+                    self.assertRegex(base["source_save_sha256"], r"^[0-9a-f]{64}$")
+                    self.assertNotEqual(base["save_name"], base["source_save_name"])
+                else:
+                    self.assertTrue(base.get("fill_resources", True))
 
     def test_reset_pilot_is_recorded(self):
         pilot = self.manifest["reset_pilot"]

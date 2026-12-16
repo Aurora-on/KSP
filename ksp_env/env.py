@@ -1226,6 +1226,12 @@ class KSPEnv:
             conn.krpc.paused = False
             if fill_resources:
                 conn.debug.fill_all_resources()
+            if _enum_name(vessel.situation) == "orbiting":
+                # Debug.set_position leaves the old velocity in place while the
+                # unpaused game advances. Cancel orbital velocity first so an
+                # orbit source does not drift far from the target before the
+                # position write completes.
+                conn.debug.set_velocity((0.0, 0.0, 0.0), self._target_reference_frame())
             pre_observation = self._write_initial_state(
                 vessel,
                 InitialState(

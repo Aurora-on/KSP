@@ -53,3 +53,25 @@ python scripts/run_ksp_episode.py --apollo --save-name "$save_name" --controller
 ```
 
 将新快照名、SHA-256、游戏版本、原厂来源、测量报告及回合结果作为一条新的验收记录。原 SHA-256 用于识别历史快照；重建快照的来源和实测结果需能独立追溯，游戏资产留在本机。
+
+## OOD 变体下降基座
+
+`configs/ksp_assets.toml` 的 `base.ood_I` / `base.ood_W` 登记了高惯量和高质量变体。两个变体的 orbit 源存档是 `Mun Landing-I-orbit` / `Mun Landing-W-orbit`；先用 KSP 载入对应 source 存档，再创建新的下降基座：
+
+```sh
+python scripts/prepare_apollo_base.py --asset ood_I \
+  --save-dir "$save_dir" --save-name "Mun landing-apollo-ood-I-descent"
+python scripts/prepare_apollo_base.py --asset ood_W \
+  --save-dir "$save_dir" --save-name "Mun landing-apollo-ood-W-descent"
+```
+
+这两个 asset 的 `fill_resources = false`，用于保留 I 的外挂油箱燃料分布和 W 的 60 units Ore；不要对变体调用 `Debug.fill_all_resources()`。验收时使用带 `--asset` 的运行入口：
+
+```sh
+python scripts/run_ksp_episode.py --apollo --asset ood_I \
+  --controller scripted --require-initial-envelope --max-steps 1200
+python scripts/measure_candidate.py --config configs/mun_landing.toml \
+  --save-name "Mun landing-apollo-ood-I-descent" --output reports/ood-I-descent.json
+```
+
+I/W 的实测质量、惯量、save hash 和 scripted 验收结果见[验证记录](validation.md#2026-12-16--apollo-iw-ood-variant-mass-and-inertia-measurements)。

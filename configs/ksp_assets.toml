@@ -80,6 +80,64 @@ observed_velocity_m_s = [-0.0028584396705541373, 0.00000006213722395636833, -10.
 observed_surface_altitude_m = 86.553
 observed_vertical_speed_m_s = -10.987
 main_engine_fuel_kg = 1700.0
+main_engine_fuel_capacity_kg = 1700.0
+mono_propellant_capacity_kg = 360.0
+fill_resources = true
 legs = { count = 4, deployed = true }
 gear = true
 notes = "Apollo-like candidate base. Created from the Apollo orbit save at the candidate target; the observed state is authoritative."
+
+# Local OOD variants built from the Apollo lander. The orbit saves are the
+# source assets; prepare_apollo_base.py creates the descent-base save under
+# save_name while preserving the measured resource distribution.
+[base.ood_I]
+vessel_name = "阿卡佩罗-登录器-I"
+source_save_name = "Mun Landing-I-orbit"
+source_save_sha256 = "1cbddd99634903a378cfe5697ee62d590ec83d8d42c24da09e43ef55d4f1a9d1"
+save_name = "Mun landing-apollo-ood-I-descent"
+save_sha256 = "a1c939e135adbc6d475c9d0e72476cf12d3720673f7627fb23bdb2a4eb663dad"
+observed_position_m = [1.5927546374309713, 0.018805068401807293, 92.88672607161887]
+observed_velocity_m_s = [-0.0034890252391736295, -7.527085725473579e-08, -6.45789602230483]
+observed_surface_altitude_m = 94.589
+observed_vertical_speed_m_s = -6.426
+vessel_part_count = 58
+dry_mass_kg = 3803.500244140625
+wet_mass_kg = 5863.5
+task_inertia_kg_m2 = [9257.0810546875, 9328.5810546875, 8734.2880859375]
+contact_clearance_offset_m = 1.6911536452013478
+main_engine_fuel_kg = 1700.0
+main_engine_fuel_capacity_kg = 2140.0
+mono_propellant_capacity_kg = 360.0
+fill_resources = false
+requested_position_m = [0.0, 0.0, 120.0]
+requested_velocity_m_s = [0.0, 0.0, 0.0]
+requested_body_z_direction = [0.0, 0.0, 1.0]
+legs = { count = 4, deployed = true }
+gear = true
+notes = "High-inertia OOD variant: four beam-tip external tanks redistribute LiquidFuel/Oxidizer while keeping total loaded fuel at 1700 kg. Preserve resources during descent-base preparation."
+
+[base.ood_W]
+vessel_name = "阿卡佩罗-登录器-W"
+source_save_name = "Mun Landing-W-orbit"
+source_save_sha256 = "20a5de86e58096301f389aa5a55f7ce41ad9efc970571d016d1d4df16ab82f02"
+save_name = "Mun landing-apollo-ood-W-descent"
+save_sha256 = "1aea86c3a8c2151e920c6c4b62ce040c67d63e9fdd1ffeabbf8029038c2d2b96"
+observed_position_m = [1.803007921406639, 0.02225183020828081, 92.75228842290743]
+observed_velocity_m_s = [-0.003461273709655142, -8.29053810510336e-08, -6.426252108794257]
+observed_surface_altitude_m = 94.080
+observed_vertical_speed_m_s = -6.426
+vessel_part_count = 48
+dry_mass_kg = 3048.500244140625
+wet_mass_kg = 5708.5
+task_inertia_kg_m2 = [3644.844482421875, 3688.762451171875, 3144.913818359375]
+contact_clearance_offset_m = 1.3392786979535594
+main_engine_fuel_kg = 1700.0
+main_engine_fuel_capacity_kg = 1700.0
+mono_propellant_capacity_kg = 360.0
+fill_resources = false
+requested_position_m = [0.0, 0.0, 120.0]
+requested_velocity_m_s = [0.0, 0.0, 0.0]
+requested_body_z_direction = [0.0, 0.0, 1.0]
+legs = { count = 4, deployed = true }
+gear = true
+notes = "Heavy-mass OOD variant: two radial Ore tanks add 600 kg Ore and 250 kg dry mass; preserve resources during descent-base preparation."

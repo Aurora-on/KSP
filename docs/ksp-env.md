@@ -568,7 +568,8 @@ The method:
 
 - neutralizes controls;
 - unpauses for kRPC `Debug.set_position/set_velocity` (those calls block while
-  paused);
+  paused), canceling orbital velocity first when the source vessel is
+  `orbiting` so an orbit save does not drift before the position write;
 - sets attitude from the task `+z` direction through the configured fixed
   body-to-task rotation;
 - saves through `SpaceCenter.save`, which does not check KSP's UI `can_save`;

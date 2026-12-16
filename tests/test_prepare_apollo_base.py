@@ -77,6 +77,23 @@ class PrepareApolloBaseTests(unittest.TestCase):
                 self.assertFalse(self.conn.debug.calls)
                 self.assertFalse(self.sc.saved)
 
+    def test_variant_preserves_resources_and_uses_variant_capacity(self):
+        config, asset = apollo_profile(asset_name="ood_I")
+        self.vessel.name = asset["vessel_name"]
+        self.vessel.resources.all = [
+            SimpleNamespace(name="LiquidFuel", density=5., max=192.6, amount=153.),
+            SimpleNamespace(name="Oxidizer", density=5., max=235.4, amount=187.),
+            SimpleNamespace(name="MonoPropellant", density=4., max=90., amount=90.),
+        ]
+        env = KSPEnv(config, connection=self.conn)
+        self.addCleanup(env.close)
+        result = prepare(env, asset, save_dir=self.directory, save_name="OOD I descent")
+        self.assertEqual(result["craft"]["vessel"], "阿卡佩罗-登录器-I")
+        self.assertEqual(result["craft"]["resource_capacities_kg"]["LiquidFuel"], 963.)
+        self.assertEqual(result["craft"]["resource_capacities_kg"]["Oxidizer"], 1177.)
+        self.assertNotIn(("fill_all_resources",), self.conn.debug.calls)
+        self.assertIn(("position", (120.0, 0.0, 0.0)), self.conn.debug.calls)
+
     def test_protects_reserved_existing_and_path_like_names(self):
         dest = self.directory / "Taken.sfs"
         dest.write_bytes(b"user data")

@@ -39,11 +39,27 @@ readiness flags were not changed.
   `82d5e9305db9005daedc2916e9efa5dd387b56db16fcc2ef15fd3cc9cfb54088`;
   I `1cbddd99634903a378cfe5697ee62d590ec83d8d42c24da09e43ef55d4f1a9d1`;
   W `20a5de86e58096301f389aa5a55f7ce41ad9efc970571d016d1d4df16ab82f02`.
-- Both variant saves are currently **Mun orbit** states (surface altitude about
-  `11.5 km` / `11.4 km`, situation `orbiting`), not descent-base snapshots.
-  These numbers validate their mass/inertia properties only; RQ3 live runs
-  still require the intended descent-base preparation/acceptance before
-  pairing flights.
+- The source variant saves are **Mun orbit** states (surface altitude about
+  `11.5 km` / `11.4 km`, situation `orbiting`). Descent bases were then
+  prepared with `scripts/prepare_apollo_base.py --asset ood_I` and
+  `--asset ood_W`, preserving their resource distributions
+  (`fill_resources=false`):
+  - I descent save `Mun landing-apollo-ood-I-descent`, SHA-256
+    `a1c939e135adbc6d475c9d0e72476cf12d3720673f7627fb23bdb2a4eb663dad`;
+    observed start `[1.593, 0.019, 92.887] m`, velocity
+    `[-0.00349, -7.5e-8, -6.458] m/s`, main fuel `1700 kg`;
+  - W descent save `Mun landing-apollo-ood-W-descent`, SHA-256
+    `1aea86c3a8c2151e920c6c4b62ce040c67d63e9fdd1ffeabbf8029038c2d2b96`;
+    observed start `[1.803, 0.022, 92.752] m`, velocity
+    `[-0.00346, -8.3e-8, -6.426] m/s`, main fuel `1700 kg`.
+  Both `initial_state_check` envelopes passed. Descent measurements preserved
+  wet/dry/resource mass and task inertia (`9257.08/9328.58/8734.29` for I;
+  `3644.84/3688.76/3144.91` for W); measured contact offsets were `1.6912` and
+  `1.3393 m`. Engineering acceptance with the named descent saves
+  (`run_ksp_episode.py --apollo --asset ood_I/ood_W --controller scripted
+  --require-initial-envelope`) reached `safe_landing` and `in_target` in 288
+  and 294 steps respectively. Full I01–I06/W01–W06 paired live trials remain
+  pending; no readiness flags changed.
 
 ## 2026-12-16 — Strict budget-matched RQ2 5-arm offline ablation and RQ3 variant-save pre-audit
 

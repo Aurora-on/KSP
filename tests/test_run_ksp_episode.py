@@ -15,6 +15,13 @@ from scripts import run_ksp_episode as cli
 
 
 class SingleEpisodeCliTests(unittest.TestCase):
+    def test_asset_profile_selects_variant_save_and_required_vessel(self):
+        config, asset = cli.apollo_profile(asset_name="ood_I")
+        self.assertEqual(config.raw["scenario"]["save_name"], asset["save_name"])
+        self.assertEqual(config.raw["scenario"]["required_vessel_name"], asset["vessel_name"])
+        with self.assertRaises(ValueError):
+            cli.apollo_profile(asset_name="missing")
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

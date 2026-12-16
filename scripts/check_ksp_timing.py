@@ -140,7 +140,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=26121410)
-    parser.add_argument("--execute", action="store_true", help="load the registered Apollo save and run one flight")
+    parser.add_argument("--asset", default="apollo",
+                        help="registered Apollo-family asset name (default: apollo)")
+    parser.add_argument("--execute", action="store_true", help="load the registered Apollo asset save and run one flight")
     parser.add_argument("--out", type=Path, help="new directory, required with --execute")
     args = parser.parse_args(argv)
     if args.execute and not args.out:
@@ -150,7 +152,7 @@ def main(argv=None):
     from mun_lander import SimConfig
 
     torch.set_num_threads(1)
-    config, asset = apollo_profile("127.0.0.1")
+    config, asset = apollo_profile("127.0.0.1", args.asset)
     vehicle = SimConfig.from_json(ROOT / "simulator/configs/apollo.json")
     if not math.isclose(1 / config.raw["scenario"]["control_hz"], vehicle.control_dt):
         raise ValueError("simulation and game control periods disagree")
@@ -160,10 +162,11 @@ def main(argv=None):
     if ck != digest(args.checkpoint):
         raise RuntimeError("checkpoint changed during loading")
     sources = ["ksp_env/batched.py", "ksp_env/tick_sync.py", "scripts/check_ksp_timing.py",
-               "scripts/run_ksp_episode.py", "configs/mun_landing.toml", "simulator/configs/apollo.json"]
+               "scripts/run_ksp_episode.py", "configs/mun_landing.toml", "configs/ksp_assets.toml",
+               "simulator/configs/apollo.json"]
     sources.extend(["agent/src/mun_agent/policy.py", "agent/src/mun_agent/history.py",
                     "agent/src/mun_agent/imagination.py", "agent/src/mun_agent/interface.py"])
-    plan = dict(seed=args.seed, checkpoint_sha256=ck, requested=asdict(initial),
+    plan = dict(seed=args.seed, asset=args.asset, checkpoint_sha256=ck, requested=asdict(initial),
                 physics_dt_s=vehicle.physics_dt, control_dt_s=vehicle.control_dt,
                 inputs={name: digest(ROOT / name) for name in sources})
     if not args.execute:
