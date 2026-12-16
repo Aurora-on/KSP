@@ -36,12 +36,13 @@ def run_episode(bridge, controller, *, save_name, max_steps, recorder=None, chec
                 initial_state=None):
     last_ut = None
     try:
+        # Discard any prior prefix even if the bridge fails during reset.
+        if hasattr(controller, "reset"):
+            controller.reset()
         obs, info = bridge.reset(save_name=save_name, initial_state=initial_state)
         last_ut = info["reset_ut_s"]
         if recorder:
             recorder.start_episode(0, obs, info, contact=info["contact"])
-        if hasattr(controller, "reset"):
-            controller.reset()
         for step in range(1, max_steps + 1):
             action = controller(obs, contact=info["contact"]) if checkpoint else controller(obs)
             obs, reward, terminated, truncated, info = bridge.step(action)
@@ -60,7 +61,11 @@ def run_episode(bridge, controller, *, save_name, max_steps, recorder=None, chec
             recorder.finalize()
         raise
     finally:
-        bridge.close()
+        try:
+            bridge.close()
+        finally:
+            if checkpoint and hasattr(controller, "reset"):
+                controller.reset()
 
 
 def main():

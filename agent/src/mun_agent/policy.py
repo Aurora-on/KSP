@@ -3,6 +3,7 @@ import numpy as np
 import torch
 from mun_lander import SimConfig
 
+from .history import load_history_actor
 from .imagination import Actor
 from .interface import ground_frames, preprocess, to_native_action, validate_deterministic_spec
 
@@ -41,6 +42,27 @@ class Policy:
         return to_native_action(self.actor(state).cpu().numpy())
 
 
+class HistoryPolicy(Policy):
+    """Each instance owns one observation/action prefix, cleared on reset."""
+
+    def __init__(self, actor, spec, temporal_version, expected_config=None):
+        self.temporal_version = temporal_version
+        super().__init__(actor, spec, expected_config)
+
+    def reset(self):
+        super().reset()
+        self.memory = None
+
+    @torch.inference_mode()
+    def __call__(self, obs, *, contact=None):
+        device = next(self.actor.parameters()).device
+        state = torch.from_numpy(self.state(obs, contact=contact)).to(device)
+        command, memory = self.actor.decision(state, self.memory)
+        native = to_native_action(command.cpu().numpy())
+        self.memory = memory
+        return native
+
+
 def policy_checkpoint(actor, spec):
     return {"policy_schema_version": 1, "interface_spec": spec,
             "actor_spec": {"width": actor.width, "vertical_only": actor.vertical_only,
@@ -50,6 +72,11 @@ def policy_checkpoint(actor, spec):
 
 def load_policy(checkpoint_path, device="cpu", *, expected_config: SimConfig | None = None):
     saved = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    if not isinstance(saved, dict):
+        raise ValueError("unsupported policy checkpoint")
+    if "temporal_version" in saved:
+        actor = load_history_actor(saved, device)
+        return HistoryPolicy(actor, saved["interface_spec"], saved["temporal_version"], expected_config)
     if saved.get("policy_schema_version") != 1:
         raise ValueError("unsupported policy checkpoint")
     actor = Actor(**saved["actor_spec"])
