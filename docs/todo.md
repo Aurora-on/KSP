@@ -93,4 +93,5 @@ Apollo 构型已有质量、主惯量、推力、比冲、燃料容量与三轴 
 - [x] **完成种子 33 的 KSP 配对试飞。** 已完成 P1 与 MSanchor 在 5 个配对起点上的交替实飞，双方均 5/5 安全入靶（MSanchor 均值近 0.91 m、多耗 8.02 kg）。[验证记录](validation.md#fixed-step-seed-33-p1-and-msanchor-follow-up)
 - [x] **扩大精度、耗料和高重力复验（已由 D-transfer 第三组、`M01–M09` 与 `F01–F03` 覆盖并超越）。** 标称效率 36 飞、跨种子三工况 `M01–M09`（9/9）与高重力 1.35× 同起点配对 `F01–F03`（3/3）均已完成；剩余质量和惯量实机变体已单列至上方远端 VAB 构建待办。[12 月 16 日报告](apollo-memory-transfer-20261216.md)
 - [ ] **P2 团队契约与正式基线冻结**：由团队决议冻结 `configs/mun_landing.toml` 剩余 `TBD` 项（归一化、正式预算、种子数与扰动范围），完成正式初态库验收与两条 `adapter_calibration` 回放对拍后，再翻转三个 ready 标记。
-- [ ] **P3 论文最终图表与新版 GitHub Release 发布**：离线生成论文全套矢量/位图核心图表并组装、核验冻结推理权重与证据归档包（`M-Interp` + `FCV`/`Sq` + RQ2 账本），随后上传发布新版 GitHub Release。
+- [x] **P3 论文最终图表与新版 Release 离线归档包制作核验**：已生成并通过视觉核验 4 张论文矢量/位图核心图，完成 `apollo-memory-transfer-20261216-v1.zip`（`3.54 MiB`、40 文件、24 份冻结推理权重、`0.0` 离线重放误差）的打包与洁净解包验证。[交接与核验说明](../agent/docs/APOLLO_TRANSFER_RELEASE_20261216.md)
+- [ ] **上传发布 GitHub Release**：在 GitHub Releases 页面创建 Tag `apollo-memory-transfer-20261216-v1` 并上传本地已核验的 `apollo-memory-transfer-20261216-v1.zip` 与 `.zip.sha256`（当前主机未安装 `gh` CLI）。
