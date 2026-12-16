@@ -1119,6 +1119,33 @@ class StepSequencingTests(unittest.TestCase):
             self.assertEqual(connection.debug.calls, [])
         env.close()
 
+    def test_create_initial_save_cancels_orbit_velocity_before_moving(self):
+        env, connection = self.make_env()
+        connection.space_center.active_vessel.situation = _EnumValue("orbiting")
+        restored = _FakeVessel()
+        restored.surface_altitude = 77.5
+
+        def finish_load(_delay):
+            connection.space_center.active_vessel = restored
+            connection.krpc.game_state_loads += 1
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("ksp_env.env.time.sleep", side_effect=finish_load)):
+            connection.space_center.save_dir = Path(directory)
+            env.create_initial_save(
+                "snapshot",
+                position_m=(0.0, 0.0, 100.0),
+                velocity_m_s=(0.0, 0.0, -5.0),
+                save_dir=directory,
+            )
+            position_velocity = [
+                call for call in connection.debug.calls
+                if call[0] in ("position", "velocity")
+            ]
+            self.assertEqual(position_velocity[0], ("velocity", (0.0, 0.0, 0.0)))
+            self.assertEqual(position_velocity[1], ("position", (100.0, 0.0, 0.0)))
+        env.close()
+
     def test_observation_sums_configured_propellant_mass(self):
         env, connection = self.make_env()
         env.config.raw["observation"]["main_engine_fuel_resources"] = [

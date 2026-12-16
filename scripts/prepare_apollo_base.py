@@ -41,10 +41,18 @@ def check_craft(vessel, config, asset, thrust_n):
     if any(capacities.get(key, 0) <= 0 for key in ("LiquidFuel", "Oxidizer")):
         raise ValueError("expected LiquidFuel and Oxidizer tanks")
     main_capacity = capacities["LiquidFuel"] + capacities["Oxidizer"]
-    if not math.isclose(main_capacity, asset["main_engine_fuel_kg"], abs_tol=0.01):
-        raise ValueError(f"unexpected LiquidFuel + Oxidizer capacity {main_capacity:g} kg")
-    if not math.isclose(capacities.get("MonoPropellant", 0), 360.0, abs_tol=0.01):
-        raise ValueError(f"expected the Apollo 360 kg MonoPropellant capacity, found {capacities.get('MonoPropellant', 0):g} kg")
+    expected_main_capacity = asset.get("main_engine_fuel_capacity_kg", asset["main_engine_fuel_kg"])
+    if not math.isclose(main_capacity, expected_main_capacity, abs_tol=0.01):
+        raise ValueError(
+            f"unexpected LiquidFuel + Oxidizer capacity {main_capacity:g} kg; "
+            f"expected {expected_main_capacity:g} kg"
+        )
+    expected_mono_capacity = asset.get("mono_propellant_capacity_kg", 360.0)
+    if not math.isclose(capacities.get("MonoPropellant", 0), expected_mono_capacity, abs_tol=0.01):
+        raise ValueError(
+            f"expected the Apollo {expected_mono_capacity:g} kg MonoPropellant capacity, "
+            f"found {capacities.get('MonoPropellant', 0):g} kg"
+        )
     return {"body": body, "vessel": name, "deployed_legs": len(legs), "gear": bool(vessel.control.gear),
             "active_engines": 1, "vacuum_thrust_n": actual_thrust, "resource_capacities_kg": capacities}
 
@@ -53,11 +61,12 @@ def prepare(env, asset, *, save_dir, save_name):
     directory = Path(save_dir).expanduser().resolve()
     if not directory.is_dir() or not (directory / "persistent.sfs").is_file():
         raise ValueError("--save-dir must be the active campaign directory containing persistent.sfs")
+    reserved_source = asset.get("source_save_name", asset["save_name"]).casefold()
     if (not save_name or save_name != save_name.strip() or save_name.endswith(".")
             or any(c in '<>:"/\\|?*' or ord(c) < 32 for c in save_name)
             or isreserved(save_name) or save_name.lower().endswith(".sfs")
-            or save_name.casefold() in {".", "..", "persistent", "quicksave", asset["save_name"].casefold()}):
-        raise ValueError("--save-name must be a new portable filename without .sfs; the registered base is reserved")
+            or save_name.casefold() in {".", "..", "persistent", "quicksave", reserved_source}):
+        raise ValueError("--save-name must be a new portable filename without .sfs; the source save is reserved")
     destination = directory / f"{save_name}.sfs"
     if os.path.lexists(destination):
         raise FileExistsError(f"{destination} already exists")
@@ -77,7 +86,7 @@ def prepare(env, asset, *, save_dir, save_name):
             staging_name, save_dir=directory, position_m=tuple(asset["requested_position_m"]),
             velocity_m_s=tuple(asset["requested_velocity_m_s"]),
             body_z_direction=tuple(asset["requested_body_z_direction"]),
-            fill_resources=True, verify=False, overwrite=False,
+            fill_resources=bool(asset.get("fill_resources", True)), verify=False, overwrite=False,
         )
         if not staging_file.is_file() or not staging_file.stat().st_size or not snapshot.save_sha256:
             raise ValueError(f"KSP wrote {staging_name}.sfs outside --save-dir or produced an empty file; check the active campaign")
@@ -115,9 +124,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--save-dir", type=Path, required=True, help="active KSP campaign directory containing persistent.sfs")
     parser.add_argument("--save-name", required=True, help="new candidate name without .sfs")
+    parser.add_argument("--asset", default="apollo",
+                        help="registered Apollo-family asset name (default: apollo)")
     parser.add_argument("--address", help="override the configured kRPC host")
     args = parser.parse_args()
-    config, asset = apollo_profile(args.address)
+    config, asset = apollo_profile(args.address, args.asset)
     env = KSPEnv(config)
     try:
         result = prepare(env, asset, save_dir=args.save_dir, save_name=args.save_name)

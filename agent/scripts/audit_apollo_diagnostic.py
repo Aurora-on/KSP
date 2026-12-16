@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import tomllib
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,8 @@ from mun_lander import SimConfig
 
 from mun_agent.dataset import file_hash, load_ksp_dataset
 from mun_agent.policy import HistoryPolicy, load_policy
+
+ASSET_MANIFEST = Path(__file__).resolve().parents[2] / "configs" / "ksp_assets.toml"
 
 
 def read(path):
@@ -108,10 +111,21 @@ def audit(root, checkpoint):
             "unexpected timing profile")
     before = read(root / "before.json")
     restored = read(root / "restored.json")
+    with ASSET_MANIFEST.open("rb") as stream:
+        assets = tomllib.load(stream)
+    asset_name = plan.get("asset", "apollo")
+    try:
+        asset = assets["base"][asset_name]
+    except KeyError as exc:
+        raise ValueError(f"unknown Apollo asset {asset_name!r}") from exc
     for sample in (before, restored):
-        require(sample["body"] == "Mun" and sample["paused"] and sample["parts"] == 46
-                and sample["thrust"] == [1.] and sample["gravity"] == 1. and near(sample["mass"], 4858.5, atol=1.),
-                "expected a paused nominal Apollo base")
+        expected_vessel = asset["vessel_name"] if "asset" in plan else sample["vessel"]
+        require(sample["body"] == "Mun" and sample["paused"]
+                and sample["vessel"] == expected_vessel
+                and sample["parts"] == asset["vessel_part_count"]
+                and sample["thrust"] == [1.] and sample["gravity"] == 1.
+                and near(sample["mass"], asset["wet_mass_kg"], atol=1.),
+                f"expected a paused registered {asset_name!r} Apollo base")
     require(before["vessel"] == restored["vessel"], "unexpected vessel after restore")
     folder = root / "episode"
     meta = read(folder / "collection.json")

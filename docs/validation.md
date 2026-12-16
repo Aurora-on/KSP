@@ -2,6 +2,65 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-16 — Apollo I/W OOD variant mass and inertia measurements
+
+Loaded three local saves in the running KSP 1.12.5 / kRPC 0.7.0 instance with
+`scripts/measure_candidate.py`; all measurements are read-only and the game was
+returned to the paused Apollo base afterwards. The saved reports are
+`reports/ood-baseline-apollo-measure.json`, `reports/ood-variant-I-measure.json`,
+`reports/ood-variant-W-measure.json` and
+`reports/ood-variant-comparison-20261216.json`. The base task values and
+readiness flags were not changed.
+
+| Save | Vessel | Parts | Wet kg | Dry kg | Resource kg | Task inertia X/Y/Z (kg·m²) | Contact offset m |
+| --- | --- | ---: | ---: | ---: | ---: | --- | ---: |
+| `Mun landing-apollo-candidate-140p5-100m-legs` | `阿卡佩罗-登录器` | 46 | 4858.5 | 2798.50 | 2060.0 | 3374.03 / 3476.85 / 2755.25 | 1.3167 |
+| `Mun Landing-I-orbit` | `阿卡佩罗-登录器-I` | 58 | 5863.5 | 3803.50 | 2060.0 | 9257.08 / 9328.58 / 8734.29 | 1.6482 |
+| `Mun Landing-W-orbit` | `阿卡佩罗-登录器-W` | 48 | 5708.5 | 3048.50 | 2660.0 | 3644.85 / 3688.76 / 3144.92 | 1.3131 |
+
+- **I variant:** wet and dry mass both increase by `1005 kg`
+  (`1.2069×` wet, `+20.69%`; `1.3591×` dry, `+35.91%`) while loaded resource
+  mass stays `2060 kg`. Task-axis inertia is `2.7436× / 2.6830× / 3.1700×`
+  baseline (`+168.3%` to `+217.0%`). It adds four `externalTankRound`, four
+  `structuralIBeam3` and four `strutConnector` parts. Fuel is redistributed to
+  the beam-tip tanks: each external tank is full at `9.9` LiquidFuel / `12.1`
+  Oxidizer units, the central `Size1p5.Tank.01` is full at `99/121`, and the
+  `MEMLander` tank is partly loaded at `14.4/17.6`; aggregate loads remain
+  exactly `153/187` units, matching baseline. The deployed-leg contact offset
+  rises by `0.3315 m` (`+25.18%`). The wet mass is slightly above the planned
+  `≤1.20×` cap and task-Z inertia is slightly above `3×`.
+- **W variant:** wet mass increases by `850 kg` (`1.1750×`, `+17.50%`) and
+  dry mass by `250 kg` (`1.0893×`, `+8.93%`), plus `600 kg` of Ore in two
+  `RadialOreTank` parts (`60` units total); task-axis inertia
+  rises to `1.0803× / 1.0609× / 1.1414×` (`+6.1%` to `+14.1%`). The contact
+  offset is effectively unchanged (`-0.0036 m`). This is therefore a coupled
+  mass/inertia variant, not an inertia-neutral mass-only change.
+- Save SHA-256: baseline
+  `82d5e9305db9005daedc2916e9efa5dd387b56db16fcc2ef15fd3cc9cfb54088`;
+  I `1cbddd99634903a378cfe5697ee62d590ec83d8d42c24da09e43ef55d4f1a9d1`;
+  W `20a5de86e58096301f389aa5a55f7ce41ad9efc970571d016d1d4df16ab82f02`.
+- The source variant saves are **Mun orbit** states (surface altitude about
+  `11.5 km` / `11.4 km`, situation `orbiting`). Descent bases were then
+  prepared with `scripts/prepare_apollo_base.py --asset ood_I` and
+  `--asset ood_W`, preserving their resource distributions
+  (`fill_resources=false`):
+  - I descent save `Mun landing-apollo-ood-I-descent`, SHA-256
+    `a1c939e135adbc6d475c9d0e72476cf12d3720673f7627fb23bdb2a4eb663dad`;
+    observed start `[1.593, 0.019, 92.887] m`, velocity
+    `[-0.00349, -7.5e-8, -6.458] m/s`, main fuel `1700 kg`;
+  - W descent save `Mun landing-apollo-ood-W-descent`, SHA-256
+    `1aea86c3a8c2151e920c6c4b62ce040c67d63e9fdd1ffeabbf8029038c2d2b96`;
+    observed start `[1.803, 0.022, 92.752] m`, velocity
+    `[-0.00346, -8.3e-8, -6.426] m/s`, main fuel `1700 kg`.
+  Both `initial_state_check` envelopes passed. Descent measurements preserved
+  wet/dry/resource mass and task inertia (`9257.08/9328.58/8734.29` for I;
+  `3644.84/3688.76/3144.91` for W); measured contact offsets were `1.6912` and
+  `1.3393 m`. Engineering acceptance with the named descent saves
+  (`run_ksp_episode.py --apollo --asset ood_I/ood_W --controller scripted
+  --require-initial-envelope`) reached `safe_landing` and `in_target` in 288
+  and 294 steps respectively. Full I01–I06/W01–W06 paired live trials remain
+  pending; no readiness flags changed.
+
 ## 2026-12-16 — Strict budget-matched RQ2 5-arm offline ablation and RQ3 variant-save pre-audit
 
 Offline study (`KSP_LIVE=0`, `KSP_LIVE_RESET_STEP=0`, base commit `2472663`, protocol SHA-256 `35d557061bd5ba57d054b50c6114d9ebb8ad8eb1cfdfacd03148195d22b17f23`, local directory `reports/closure-20261216/stage1-rq2-and-ood-prep/`). Directly resolves the earlier RQ2 schedule/architecture confound while keeping real KSP interactions frozen at the historical 12-flight `fixed_33` dataset (`N_KSP = 3,818` transitions; `0` new KSP flights).

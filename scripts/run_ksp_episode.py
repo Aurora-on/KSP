@@ -15,17 +15,21 @@ from ksp_env.gym_bridge import KSPVectorEnv
 from ksp_env.recorder import KSPRecorder
 
 
-def apollo_profile(address=None):
-    """Use the frozen task timing and Apollo asset with the measured normalized control inputs."""
+def apollo_profile(address=None, asset_name="apollo"):
+    """Use the frozen task timing and a registered Apollo-family asset."""
     config = load_config(ROOT / "configs/mun_landing.toml")
     with (ROOT / "configs/ksp_assets.toml").open("rb") as stream:
         assets = tomllib.load(stream)
-    asset = assets["base"]["apollo"]
+    try:
+        asset = assets["base"][asset_name]
+    except KeyError as exc:
+        raise ValueError(f"unknown Apollo asset {asset_name!r}") from exc
     if assets["selected_base"] != "apollo" or config.raw["scenario"]["craft"] != "apollo_like":
         raise ValueError("Apollo is not the selected task craft")
-    if (config.raw["scenario"]["save_name"] != asset["save_name"]
+    if (asset_name == "apollo" and config.raw["scenario"]["save_name"] != asset["save_name"]
             or config.raw["action"]["rcs_semantics"] != "normalized_input"):
         raise ValueError("The task profile must match the registered Apollo save and control convention")
+    config.raw["scenario"]["save_name"] = asset["save_name"]
     config.raw["scenario"]["required_vessel_name"] = asset["vessel_name"]
     if address is not None:
         config = replace(config, address=address)
@@ -72,8 +76,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     profile = parser.add_mutually_exclusive_group(required=True)
     profile.add_argument("--config", help="use this adapter profile and an explicit save")
-    profile.add_argument("--apollo", action="store_true", help="use the selected Apollo base and 10 Hz task timing")
-    parser.add_argument("--save-name", help="save in the active game (defaults to the Apollo base with --apollo)")
+    profile.add_argument("--apollo", action="store_true", help="use a registered Apollo-family asset and 10 Hz task timing")
+    parser.add_argument("--asset", default="apollo",
+                        help="registered base asset name for --apollo (default: apollo)")
+    parser.add_argument("--save-name", help="save in the active game (defaults to the Apollo asset save with --apollo)")
     parser.add_argument("--address", help="override the configured kRPC host")
     parser.add_argument("--initial-state-seed", type=int, help="request a reproducible randomized task start")
     parser.add_argument("--require-initial-envelope", action="store_true",
@@ -89,10 +95,12 @@ def main():
         parser.error("--max-steps must be positive")
     enabled = True if args.enable_reward or args.record_dir else None
     if args.apollo:
-        config, asset = apollo_profile(args.address)
+        config, asset = apollo_profile(args.address, args.asset)
         env = KSPEnv(config, enable_reward=enabled)
         save_name = args.save_name or asset["save_name"]
     else:
+        if args.asset != "apollo":
+            parser.error("--asset requires --apollo")
         if not args.save_name:
             parser.error("--config requires --save-name")
         env = KSPEnv.from_config(args.config, enable_reward=enabled)
@@ -126,7 +134,9 @@ def main():
         recorder = KSPRecorder(args.record_dir, split=args.split, save_name=save_name,
                                craft="unverified", use_observed_craft=True)
         recorder.metadata.update(controller=args.controller, checkpoint_sha256=checkpoint_sha256,
-                                 initial_state_seed=args.initial_state_seed, profile="apollo" if args.apollo else args.config,
+                                 initial_state_seed=args.initial_state_seed,
+                                 profile=("apollo" if args.asset == "apollo" else f"apollo:{args.asset}")
+                                 if args.apollo else args.config,
                                  require_initial_envelope=initial_state is not None or args.require_initial_envelope)
     try:
         env.connect()
