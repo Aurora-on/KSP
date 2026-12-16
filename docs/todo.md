@@ -59,7 +59,9 @@ Apollo 构型已有质量、主惯量、推力、比冲、燃料容量与三轴 
 - [x] 第三组 36 架完成。锁定 14 种策略，完成 300 个独立标称起点的三种子评估。复核 Sq 唯一一次原仿真超速。
 - [x] **记忆策略触地安全修复、盲测与跨种子实机验证（`M-Interp`）**：定位幻觉地面缓冲与固定步接触棘轮根因并合入 Fix-A/B（[`safe_descent.py`](../agent/src/mun_agent/safe_descent.py)）与 `HistoryPolicy`（[`history.py`](../agent/src/mun_agent/history.py)）；完成 58,050 局封签盲测（原仿真 `900/900`、R12+R18 `1,800/1,800`、未见 150 起点四轴 OOD `3,576/3,600` 零坠毁）及 `M01–M09` 跨三种子实机探路（`9/9` 安全入靶，含重力 `1.35×` `3/3`、推力 `0.75×` `3/3`）。[12 月 16 日报告](apollo-memory-transfer-20261216.md)
 - [x] **高重力（1.35×）同起点配对实机对照（`F01–F03` vs `M02/M05/M08`）**：用盲测高重力 `450/450` 安全的 `FCV` 在完全相同的三个请求（`261215301/304/307`）上完成 `3/3` 安全入靶（`Δxy ≤ 0.045 mm`，`0.0` 回放误差），实机印证 `M-Interp` 低速高裕度（`-0.179 m/s`、`M08 3.860 m` vs `F03 4.906 m`）与 `FCV` 省油（`-6.59 kg`）的权衡，并排除 EMA 诱发触地尖峰的疑虑。[12 月 16 日报告](apollo-memory-transfer-20261216.md)
-- [ ] **RQ2 严格同预算离线消融与 RQ3 实机质量/惯量变体 OOD 闭环**：按顺序先完成离线严格同预算 RQ2 消融与 `ksp_env/ood.py` 质量/惯量变体方案预检，再执行远端质量/惯量变体存档实机配对试飞，最后收口论文图表与新版 Release 权重归档。[已有证据与局限](status.md#research-findings-and-limits)
+- [x] **RQ2 严格同预算 5 组离线消融**：在冻结 12 飞 KSP 数据（`3,818` 转移，0 新增实飞）与同架构/同更新预算（`240` 策略/价值更新、`480` WM 更新，3 种子）下完成 `A/B/C/D_frozen/D_adapted` 严格对照，校准名义安全入靶率 `D_adapted 98.00%` 较 `C 8.11%` 净增 `+89.89 pp`、较 `D_frozen 1.17%` 净增 `+96.83 pp`（固定 `u240` 同为 `+89.89 pp`），同时验证了无记忆单域特化缺陷（原生 `0/900`、`inertia 3× 32%`），完整收口 RQ2 因果隔离。[验证记录](validation.md#2026-12-16--strict-budget-matched-rq2-5-arm-offline-ablation-and-rq3-variant-save-pre-audit)
+- [x] **RQ3 实机质量/惯量变体离线工程预检与阶段 2 预锁单**：完成 `ksp_env/ood.py`、`batched.py`、`audit_apollo_diagnostic.py` 兼容性核查，给出远端 VAB 四重对称干配重变体方案与 `I01–I06`（`261216400–402`）/ 可选 `W01–W06`（`261216403–405`）零重叠预锁单（`HOLD`，`execution_authorized=false`）。[验证记录](validation.md#rq3-massinertia-live-variant-save-pre-audit-hold-execution_authorizedfalse)
+- [ ] **【需远端 Windows VAB 手动改船】构建高惯量/变质量变体 `.sfs` 存档并执行阶段 2 实机耦合配对试飞**：在远端 Windows 主机隔离工作档的 VAB 中，从原厂着陆级副本构建独立命名变体存档（优先高惯量 `Mun landing-apollo-ood-I-20261216-v1.sfs`，目标三轴惯量 `2–3×`、湿质量 `≤ 1.20×`；可选高质量 `Mun landing-apollo-ood-W-20261216-v1.sfs`，严禁改动原标称基座），依次通过 `prepare_apollo_base.py`、`measure_candidate.py`、`probe_controls.py` 与 1 飞 `scripted` 工程验收后，再审批执行 `I01–I06`（`M-Interp` vs `FCV` 同请求配对，实机按质量/惯量耦合压力测试披露）。[已有证据与局限](status.md#research-findings-and-limits)
 
 ### 已完成的模拟器和交接工作
 
@@ -88,6 +90,7 @@ Apollo 构型已有质量、主惯量、推力、比冲、燃料容量与三轴 
 - [x] **沉淀工程化与多种子扩大验证**：已将 `BodyResidualWorldModel` 适配器与高 RTT `BatchedKSPEnv` 合入主代码库并补齐离线单测（159 unittest + 264 pytest 全绿）；完成 3 种子 RQ1/RQ2/RQ3（50 起点四轴 OOD + 独立 20 起点验证选模）及新增 37 飞 0 设施错误实机验证（累计 **119 飞**，3 种子未见 6DOF `15/15` 安全入靶、扩展 10 起点 `9/10` 入靶、极限推力 `0.75×` `3/3` 入靶）。[验证记录](validation.md#2026-12-10--p0-upstreaming-and-p1-3-seed-rq1rq2rq3-study-37-additional-live-ksp-flights-119-cumulative)
 - [x] **完成本轮优化对照和 KSP 复验。** 比较世界模型损失、想象长度、学习率、动作约束和物理参数随机化，并对照原策略核验两份候选权重。[模拟器实验](validation.md#matched-simulator-results) · [游戏试飞](validation.md#ksp-pilot-on-five-new-requested-starts)
 - [x] **区分种子 33 的两个权重版本。** 已核对哈希、历史动作及同起点模拟结果。[版本核对](validation.md#policy-identity-and-additional-simulation)
-- [ ] **完成种子 33 的 KSP 配对试飞。** 游戏端恢复后，按锁定顺序交替试飞 P1 与 MSanchor。保留实际初态、失败及设施错误。
-- [ ] **扩大精度、耗料和泛化复验。** 固定 P1 与 MSmix 的权重，在独立起点交替安排试飞，分别报告入靶率、最差落点和总耗料。优先复验高重力条件，再核验质量和惯量的游戏测试方法。[已有证据与局限](status.md#research-findings-and-limits)
-- [ ] **团队决议与最终交付（P2 / P3）**：冻结 `configs/mun_landing.toml` 剩余 `TBD` 并按验收结果翻转 ready 标记，随后制作最终论文图表与 Release 复现归档。
+- [x] **完成种子 33 的 KSP 配对试飞。** 已完成 P1 与 MSanchor 在 5 个配对起点上的交替实飞，双方均 5/5 安全入靶（MSanchor 均值近 0.91 m、多耗 8.02 kg）。[验证记录](validation.md#fixed-step-seed-33-p1-and-msanchor-follow-up)
+- [x] **扩大精度、耗料和高重力复验（已由 D-transfer 第三组、`M01–M09` 与 `F01–F03` 覆盖并超越）。** 标称效率 36 飞、跨种子三工况 `M01–M09`（9/9）与高重力 1.35× 同起点配对 `F01–F03`（3/3）均已完成；剩余质量和惯量实机变体已单列至上方远端 VAB 构建待办。[12 月 16 日报告](apollo-memory-transfer-20261216.md)
+- [ ] **P2 团队契约与正式基线冻结**：由团队决议冻结 `configs/mun_landing.toml` 剩余 `TBD` 项（归一化、正式预算、种子数与扰动范围），完成正式初态库验收与两条 `adapter_calibration` 回放对拍后，再翻转三个 ready 标记。
+- [ ] **P3 论文最终图表与新版 GitHub Release 发布**：离线生成论文全套矢量/位图核心图表并组装、核验冻结推理权重与证据归档包（`M-Interp` + `FCV`/`Sq` + RQ2 账本），随后上传发布新版 GitHub Release。

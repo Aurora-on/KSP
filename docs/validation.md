@@ -2,6 +2,33 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-16 — Strict budget-matched RQ2 5-arm offline ablation and RQ3 variant-save pre-audit
+
+Offline study (`KSP_LIVE=0`, `KSP_LIVE_RESET_STEP=0`, base commit `2472663`, protocol SHA-256 `35d557061bd5ba57d054b50c6114d9ebb8ad8eb1cfdfacd03148195d22b17f23`, local directory `reports/closure-20261216/stage1-rq2-and-ood-prep/`). Directly resolves the earlier RQ2 schedule/architecture confound while keeping real KSP interactions frozen at the historical 12-flight `fixed_33` dataset (`N_KSP = 3,818` transitions; `0` new KSP flights).
+
+### Strict 5-arm RQ2 design and results (3 seeds `31/32/33`, matched `240` policy / `240` value / `480` WM updates)
+
+All five arms shared the identical memoryless `Actor` (width 128, yaw-invariant, 14-dim obs → 4-dim native action), identical batch size (`32`), `Adam` (`4e-5 → 4e-6` cosine), and identical world-model fitting budget on the frozen 12-flight KSP dataset (`240` 8-step `BodyFrameModel` updates + ridge init + `240` multistep `ActuatorDynamics` updates on `3,177` pre-contact airborne transitions). `A` and `C` updated policies strictly via replay TD-advantage weighted regression (`factorial.replay_actor_critic`, `0` imagined transitions); `B`, `D_frozen`, and `D_adapted` updated policies via `detach_contact_features` + `safe_descent_loss` (`Fix-A/B`). Checkpoints were selected from `{u60, u120, u180, u240}` on the 100-start validation set (`R12+R18`) and evaluated once on the `300`-start nominal panel (native / R12 / R18) and `150`-start 8-axis OOD panel (both panels have prior exposure from Phase 3; zero test-driven tuning or selection occurred here). Fixed `u240` endpoints are reported alongside validation-selected checkpoints.
+
+| Arm | Pretrain | Imagination / WM | R12+R18 safe /1800 | R12+R18 hits (selected / u240) | Native hits /900 (selected) | 8-axis OOD hits /3600 (selected / u240) | R12+R18 mean / tail err m (sel) | R12+R18 total fuel kg (sel) |
+| --- | :---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `A_scratch_replay` | No | No (replay) | 0 (0.00%) | 0 (0.00%) / 0 (0.00%) | 0 (0.00%) | 0 (0.00%) / 0 (0.00%) | — / — | — |
+| `B_scratch_imagine` | No | Yes (scratch WM) | 0 (0.00%) | 0 (0.00%) / 0 (0.00%) | 0 (0.00%) | 0 (0.00%) / 0 (0.00%) | — / — | — |
+| `C_pretrain_replay` | Yes | No (replay) | 1800 (100.00%) | 146 (8.11%) / 132 (7.33%) | 877 (97.44%) | 861 (23.92%) / 852 (23.67%) | 8.02 / 10.98 | 73.83 |
+| `D_frozen_wm_imagine` | Yes | Yes (source WM) | 1800 (100.00%) | 21 (1.17%) / 23 (1.28%) | 900 (100.00%) | 630 (17.50%) / 675 (18.75%) | 9.16 / 11.94 | 86.70 |
+| `D_adapted_wm_imagine` | Yes | Yes (12-flight KSP WM) | 1800 (100.00%) | **1764 (98.00%)** / **1750 (97.22%)** | 0 (0.00%) | **2744 (76.22%)** / 2159 (59.97%) | **2.05 / 4.47** | 81.37 |
+
+- **Paired start bootstrap (10,000 resamples, seed `26121641`, 95% intervals on R12+R18)**:
+  - `D_adapted − C` (imagination + adapted WM vs matched replay): **`+89.89 pp [+87.39, +92.28]`** safe-in-target (fixed `u240`: `+89.89 pp [+87.50, +92.17]`), `-5.97 m` mean miss, `+7.54 kg` fuel. Even with a dev-only 3-LR sweep (`4e-5 / 1e-4 / 3e-4`), `C` peaked at `202/600` (`33.7%`) vs `D_adapted` `591/600` (`98.5%`).
+  - `D_adapted − D_frozen_wm` (isolating KSP world-model adaptation): **`+96.83 pp [+95.50, +98.00]`** safe-in-target (fixed `u240`: `+95.94 pp [+94.50, +97.22]`), `-7.10 m` miss, `-5.33 kg` fuel.
+  - `C − A` and `D_adapted − B` (isolating pretraining): **`+100.00 pp`** safe-landing rate (`0% → 100%`).
+- **Scope & motivation for `M-Interp`**: Memoryless `D_adapted` still over-specializes to the single adapted KSP plant (`0/900` on native, `144/450` on `inertia 3×`, OOD declining `76.22% → 59.97%` from `u60` to `u240`), confirming why causal EMA memory + `M-Interp` continuous DR is required for cross-domain and 4-axis generalization.
+- **Verification & accounting**: `12,548,655` effective imagined transitions (counted strictly separate from `N_KSP = 3,818`), `0` GPU hours (CPU-only). All `15` selected checkpoints reproduced `57,270` actions (`15 × 3,818`) via `load_policy` with `0.0` max error. `LanderEnv` 60-episode single-env parity agreed `60/60` on status/steps/hits (`36/36` for `C/D` within `1e-5`; `6` chaotic `A/B` crashes showed up to `1.27e-4 m` batched-vs-single float32 accumulation, verified `1.65e-12` under identical actions). Protection snapshot across `15,182` files unchanged.
+
+### RQ3 mass/inertia live variant-save pre-audit (`HOLD`, `execution_authorized=false`)
+
+Offline audit (`ood-variant-prep/OOD_VARIANT_PLAN.md`, `stage2_pilot_draft.json`) verified that `ksp_env/ood.py`, `env.py`, `batched.py`, and `tick_sync.py` have no hardcoded `46`-part/`4,858.5 kg` flight-time constraint, whereas `check_ksp_timing.py` and `audit_apollo_diagnostic.py` check `46` parts / `4,858.5 ± 1 kg` on `before`/`restored` nominal base records. Building KSP dry-ballast variants (`Mun landing-apollo-ood-I-20261216-v1` high-inertia and optional `W` heavy-mass) couples mass and inertia physically and requires manual VAB assembly on the Windows KSP host; fresh non-overlapping paired seeds (`I01–I06`: `261216400–402`, optional `W01–W06`: `261216403–405`) were audited against `77,470` historical positions and left unexecuted (`HOLD`) pending future remote VAB construction.
+
 ## 2026-12-16 — Causal memory fix, 58,050-eval sealed blind test, and `M01–M09` live KSP cross-seed pilot
 
 Summary report: [apollo-memory-transfer-20261216.md](apollo-memory-transfer-20261216.md). Offline causal inference loader and safe descent training primitives were upstreamed in `agent/src/mun_agent/history.py`, `agent/src/mun_agent/policy.py` (`HistoryPolicy`, `temporal_version=1/2`), `agent/src/mun_agent/safe_descent.py` (Fix-A `detach_contact_features`, Fix-B `safe_descent_loss`, and `RandomizedWorld`), `scripts/run_ksp_episode.py`, `scripts/check_ksp_timing.py`, and `agent/scripts/audit_apollo_diagnostic.py`.
