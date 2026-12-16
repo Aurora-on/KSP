@@ -2,6 +2,911 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-16 — Causal memory fix, 58,050-eval sealed blind test, and `M01–M09` live KSP cross-seed pilot
+
+Summary report: [apollo-memory-transfer-20261216.md](apollo-memory-transfer-20261216.md). Offline causal inference loader and safe descent training primitives were upstreamed in `agent/src/mun_agent/history.py`, `agent/src/mun_agent/policy.py` (`HistoryPolicy`, `temporal_version=1/2`), `agent/src/mun_agent/safe_descent.py` (Fix-A `detach_contact_features`, Fix-B `safe_descent_loss`, and `RandomizedWorld`), `scripts/run_ksp_episode.py`, `scripts/check_ksp_timing.py`, and `agent/scripts/audit_apollo_diagnostic.py`.
+
+### Offline root-cause fix and Phase 0–2 development (100 dev starts, 3 seeds)
+
+- **Root cause of earlier memory collapse (`LastJoint u100 → u240`)**: On `LastJoint s33/u140` batch 141, a normalized step along `-grad(ONLY_safety)` pushed `23/32` trajectories to contact earlier, increasing final-airborne speed by `+0.01570 m/s` and independent R12 first-touch speed by `+0.00893 m/s`. Lowering `z` from `1.00 m` to `0.08 m` amplified the adapted model's upward vertical velocity increment by `4.61×` via `DeterministicModel.contact_features(state)`.
+- **Fix-A + Fix-B**: Detaching `state` inside `contact_features` during imagination (zero forward change) and replacing discrete fixed-`T` safety with differentiable `fraction_left` sub-step impact interpolation plus a continuous `<10 m` trapezoidal braking envelope (`v_limit=1.35 m/s`, `decel=0.60 m/s²`, 2 m cubic taper, weight `3.0`) reversed batch 141 to `0` earlier / `17` later, lowered R12 impact speed by `-0.01241 m/s`, and eliminated overspeed across all four Phase 1 arms (`15,600/15,600` safe, `0` overspeed).
+- **Phase 1b & Phase 2 (`u240`, 24 dev envs, 3 seeds)**: Restoring `10×` readout LR (`EMA-FixAB-LR10`, `temporal_version=2`, single-step encoder with `β=0.7` EMA) achieved `3,900/3,900` safe and `300/300` native + `600/600` nominal + `3,000/3,000` resampled hits (`1.01 m`, `71.54 kg`). Adding continuous actuator-residual interpolation (`α ∈ [-0.2, 1.3]`) and 4-axis physical domain randomization produced **`M-Interp`**, scoring `7,200/7,200` safe (`0` overspeed) and `2,389/2,400` (`99.54%`) 4-axis OOD dev hits (outperforming `C-SysID` at `2,363/2,400`, `98.46%`, which dropped to `273/300` on `inertia 3×`).
+
+### Phase 3 sealed blind test (`58,050` new evaluations, `KSP_LIVE=0`)
+
+Protocol `reports/transfer-20261214/memory-fix/blind/protocol.json` (SHA-256 `418b57d00dd870d6b929b9f732047e2fbfabc576ee21366d6cf0d33bb9754912`) was sealed before first opening (`blind/first-open.lock`). Panel A reused the 300 nominal test starts across native, R12, and R18 (referencing the locked `dec15` baselines read-only plus 13,500 new evaluations). Panel B evaluated 9 frozen actors on the previously untouched 150 RQ3 generalization starts across 8 R12 single-axis OOD perturbations (`3,600` trials per actor) plus 3 native pitch-bias sweeps (`+0.035/+0.055/+0.075`, `1,350` trials per actor; `44,550` new evaluations total). All 60 new `LanderEnv` single-environment parity checks agreed on status, step count, and hit flag with maximum endpoint difference `8.57e-7`.
+
+| Frozen actor (3 seeds pooled) | Native hits /900 | R12+R18 hits /1800 | R12+R18 err m / fuel kg | 4-axis safe /3600 | 4-axis overspeed | 4-axis hits /3600 | Grav 1.35× /450 | Thrust 0.75× /450 | Inertia 3× /450 | Pitch bias /1350 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `M-Interp` | 900 | 1800 (100.00%) | 1.39 / 69.68 | 3600 | 0 | 3576 (99.33%) | 437 | 446 | 446 | 1350 (100.00%) |
+| `LR10` | 900 | 1800 (100.00%) | 1.03 / 71.30 | 3600 | 0 | 3518 (97.72%) | 397 | 444 | 444 | 1350 (100.00%) |
+| `M-Interp` muted | 643 | 1585 (88.06%) | 3.49 / 72.74 | 3600 | 0 | 3238 (89.94%) | 378 | 401 | 420 | 1053 (78.00%) |
+| `Equal` | 898 | 1300 (72.22%) | 4.21 / 66.20 | 3597 | 3 | 2510 (69.72%) | 252 | 244 | 404 | 861 (63.78%) |
+| `FCV` | 64 | 1785 (99.17%) | 1.67 / 63.74 | 3583 | 17 | 3198 (88.83%) | 408 | 429 | 261 | 1314 (97.33%) |
+| `Sq` | 93 | 1772 (98.44%) | 1.74 / 61.65 | 3574 | 26 | 3188 (88.56%) | 410 | 421 | 264 | 1304 (96.59%) |
+| `P1` | 10 | 1449 (80.50%) | 3.41 / 64.91 | 3597 | 3 | 2265 (62.92%) | 285 | 340 | 123 | 1066 (78.96%) |
+| `MSanchor` | 346 | 1243 (69.06%) | 3.84 / 71.65 | 3600 | 0 | 2240 (62.22%) | 241 | 271 | 275 | 936 (69.33%) |
+
+- Paired start bootstrap (10,000 resamples, seed `26121522`, 95% intervals): on 4-axis OOD, `M-Interp` gained `+10.50 pp [8.64, 12.50]` over `FCV`, `+10.78 pp [8.64, 13.14]` over `Sq`, and `+1.61 pp [1.03, 2.28]` over `LR10` (`+8.89 pp [5.78, 12.22]` on `gravity 1.35×`, `+41.11 pp [34.67, 47.34]` over `FCV` on `inertia 3×`). On common safe 4-axis pairs against `FCV` (`3,583` pairs), `M-Interp` lowered mean miss by `-0.75 m`, worst-decile error by `-2.62 m`, and impact speed by `-0.16 m/s`, using `+6.03 kg` more fuel. Muting EMA memory on `M-Interp` lost `338/3,600` 4-axis hits (`340` gained vs `2` lost).
+- Open-loop 36-flight real KSP telemetry audit (`8,481` airborne frames × 3 seeds): `0` native saturation frames, bounded EMA norm (`max 1.088–1.159`), negative pitch-trim correction (`-0.0109` to `-0.0141` delta, full mean `-0.0462` to `-0.0663` vs recorded `-0.0525`), and a small `2.5–5 Hz` pitch RMS increase (`0.17–0.22%` full scale).
+
+### Live KSP cross-seed pilot (`M01–M09`, 2026-12-15/16)
+
+Locked plan `reports/transfer-20261214/memory-fix/live-readiness/pilot_plan.json` (SHA-256 `725dd9f7ae02768129fdff185a34f933b6d8b0f3659eb8cab56c1830ae6f8619`) used fresh non-overlapping request seeds `261215300–261215308` across all three `M-Interp u240` training seeds (`31/32/33`) and three physical conditions (`nominal`, `gravity 1.35×`, `thrust 0.75×`). Batch 1 (`M01–M04`, Dec 15 22:53–23:09 UTC+8) landed `4/4` safely inside 5 m and halted conservatively after `M04` (`s32`, nominal) exhibited a post-touchdown second-step throttle jump (`0.104 → 0.330`) followed by a `0.80 s` / `14.23 cm` single bounce (settling safely at `0.918 m` with zero damage). Offline counterfactual replay (`resume-20261216/transient_probe.json`) showed that muting EMA did not remove the jump (`+0.231` muted vs `+0.226` original), whereas replacing only post-impact body `ωy` (`-0.704 rad/s`) dropped throttle to `0.088` (same on `M05`: `0.336 → 0.066`, while `s33` cut throttle to `0.000` even at `ωy = -0.778 rad/s`). Batch 2 (`M05–M09`, Dec 16 09:57–10:21 UTC+8) completed `5/5` safely inside 5 m with `0` bounces. Optional `Sq` controls `C01–C03` remained `HOLD` due to `Sq`'s blind `gravity 1.35×` overspeed crash (`2.032 m/s`).
+
+| Condition | Physical / planned | Safe | Safe & first-touch ≤ 5 m | Settled ≤ 5 m | First-touch err m | Settled err m | Mean / max speed m/s | Total fuel kg | Raw return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nominal (`M01/M04/M07`) | 3/3 | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | 1.720 | 1.707 | 0.979 / 1.089 | 73.234 | 84.577 |
+| Gravity `1.35×` (`M02/M05/M08`) | 3/3 | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | 3.122 | 2.950 | 1.178 / 1.329 | 82.952 | 84.154 |
+| Thrust `0.75×` (`M03/M06/M09`) | 3/3 | 3/3 (100%) | 3/3 (100%) | 3/3 (100%) | 1.952 | 1.975 | 1.222 / 1.470 | 67.907 | 85.906 |
+| **Primary total (`M01–M09`)** | **9/9** | **9/9 (100%)** | **9/9 (100%)** | **9/9 (100%)** | **2.264** | **2.211** | **1.127 / 1.470** | **74.698** | **84.879** |
+
+- **Timing, readback, and replay verification**: `2,667` control steps, `3,878` boundary checks, `13,321` physics ticks, `0` interruptions, `0` damage, `0` clock discontinuities (max tick error `1.82e-14 s`), `0/2,209` airborne saturation frames, mean airborne `2.5–5 Hz` pitch RMS `0.001739`, `9/9` in-frame pre-action OOD readback verified, `9/9` base restoration verified (`M09/restored.json`: `paused=true`, `46` parts, `4,858.5 kg`, `gravity=1.0`, `thrust=[1.0]` at 2026-12-16 10:20:30 UTC+8). Replaying all `9` flights through the upstreamed `mun_agent.policy.load_policy` (`HistoryPolicy`, `temporal_version=2`) reproduced all `2,667` recorded actions with maximum absolute error `0.0`.
+- **Limits**: One fresh start per `(seed, condition)` cell with no same-start live control yet; results cannot be pooled with earlier panels or used to claim live superiority over `FCV`/`Sq` until paired same-start controls fly. Local receipts: `reports/transfer-20261214/memory-fix/REPORT_LIVE_PILOT_9.md`, `reports/transfer-20261214/memory-fix/live-pilot-9/resume-20261216/REPORT.md`, `closure.json`, and `SHA256SUMS`.
+
+## 2026-12-15 — D transfer completion ledger
+
+The December 14–15 development pilots have 86 measured outcomes across 88 registered combinations, with 86 safe and 73 safe in target. The linear, full-descent and efficiency panels contributed 16, 34 and 36. Two combinations on the full-descent panel exhausted their six attempts. Retain all 23 infrastructure interruptions, including the loss-of-control incident and the preflight disconnection. No substitute starts were introduced. The completed evaluation flights had 27,541 raw decisions and 137,524 checked physics ticks. The previous snapshot had 27 completed evaluations. This run added 59 evaluations and 12 adaptation flights. The latter are a separate data split. The 98 completed game episodes have distinct replay hashes. These are workload counts across distinct development objectives, not a pooled success estimate for any actor.
+
+The user reported setting tick hold to five seconds before resuming Mlong on request 26121432. From that boundary through the end of the efficiency pilot, there were 70 completed flights and four other attempts, one with a time discontinuity, two other timing failures and one preflight disconnection. Completed flights had 526 exchanges lasting at least 1 s. Both the 12-flight acquisition and 36-flight efficiency panel completed with no retry. A separate sleep gate delayed dispatch between flights and did not use any attempts. The host setting before the change is unknown. No setting was written or restored remotely. Last flight 26121565/Reuse120 restored the paused nominal Mun vessel at 21:30 UTC+8, with 46 parts, 4,858.5 kg, unit gravity and full thrust limit. Confirmed no local forwarding listeners afterward.
+
+The two studies paused with 21 of 36 policy runs complete. Including the three other offline controls, the next snapshot had 96 of 96. The 18 data-extension runs brought the total to 114, including three exact control reproductions. Of these, 93 ran this session. Separate response fitting comprised 24 group-deletion and nine data-extension fits. The 300-reset local nominal evaluation completed on 14 locked policies and three seeds. No test-driven changes. The 150-reset generalization bank remains unscored. The 36-flight efficiency panel confirmed that the six requested starts did not distinguish FCV and Sq in safe hit rate. Sq consumed 1.055 kg less on average. Its mean observed miss was 0.345 m smaller, with the paired reset bootstrap interval for FCV minus Sq spanning zero. The native simulator safety incident for Sq remains in the independent test.
+
+Evidence in `reports/transfer-20261214/dec15/finished.json`. SHA-256 `b920ff5084c121b40cca1969dc6858da0b927b4963f613b59c1207333add7bdb`.
+
+## 2026-12-15 — Independent nominal simulator panel after the completed efficiency pilot
+
+All 14 locked actors, three training seeds each, ran on the same 300 nominal test resets in the original environment and two calibrated models. The 37,800 evaluations are correlated. Neither simulator setting measures physical generalization or KSP performance. The reserved 150 generalization resets remain unscored. No actor selection, gain adjustment or retraining used the test outcomes.
+
+Raw counts include all failures. Distance, fuel and first-touch speed are conditional on safety. The last four columns use R12 and R18 together. Per-seed counts are shown in order 31, 32, 33.
+
+| Frozen actor | Native safe /900 | Native hits /900 | R12 + R18 safe /1800 | R12 + R18 hits /1800 | Hits by seed /600 | Error m | Fuel kg | Speed m/s | Return |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Along | 900 | 0 | 1800 | 1739 | 580, 571, 588 | 1.980 | 73.991 | 0.787 | 86.696 |
+| BC | 900 | 875 | 1800 | 49 | 12, 15, 22 | 10.057 | 78.888 | 0.766 | 84.972 |
+| D | 900 | 897 | 1800 | 44 | 11, 29, 4 | 9.498 | 78.119 | 0.773 | 85.213 |
+| D9 | 900 | 227 | 1800 | 1441 | 516, 341, 584 | 3.510 | 76.664 | 0.721 | 86.180 |
+| Dlong | 900 | 2 | 1800 | 1718 | 571, 559, 588 | 2.143 | 76.134 | 0.741 | 86.357 |
+| FCV | 900 | 64 | 1800 | 1785 | 595, 595, 595 | 1.671 | 63.741 | 1.132 | 88.023 |
+| MS | 900 | 346 | 1800 | 1243 | 516, 150, 577 | 3.844 | 71.648 | 0.835 | 86.783 |
+| Mlong | 900 | 4 | 1800 | 1716 | 566, 571, 579 | 2.126 | 69.307 | 0.902 | 87.252 |
+| P1 | 900 | 10 | 1800 | 1449 | 508, 521, 420 | 3.406 | 64.910 | 0.995 | 87.535 |
+| Reuse120 | 900 | 72 | 1800 | 1767 | 591, 583, 593 | 1.790 | 61.596 | 1.201 | 88.260 |
+| Sq | 899 | 93 | 1800 | 1772 | 592, 586, 594 | 1.744 | 61.647 | 1.209 | 88.276 |
+| fold-FullMean | 900 | 115 | 1800 | 1783 | 596, 592, 595 | 1.673 | 61.430 | 1.221 | 88.300 |
+| joint-Protected | 900 | 113 | 1800 | 1781 | 593, 594, 594 | 1.695 | 63.700 | 1.149 | 88.062 |
+| risk-MixedFCV | 900 | 93 | 1800 | 1788 | 595, 598, 595 | 1.617 | 62.329 | 1.196 | 88.162 |
+
+All 168 scheduled native single-environment checks agreed on status, length and hit. Maximum absolute difference across endpoint fields was 1.58e-06. One additional diagnostic replay reproduced the only unsafe test outcome in LanderEnv. Sq seed 32, reset test-2612159-000211, crashed at 2.002384 m/s against a 2 m/s limit, even though first contact was 3.172 m from target. This outcome remains counted.
+
+Paired FCV minus Sq differences. Intervals are descriptive 95% percentile intervals from 10,000 bootstrap resamples of starts, averaging the available matched seeds and environments within each start. Conditional measures use pairs in which both landed safely. The bootstrap describes reset variation only.
+
+| Environment | Metric | Pairs | Mean difference | Interval |
+| --- | --- | ---: | ---: | --- |
+| native | error_m | 899 | 0.2027 | [0.1781, 0.2265] |
+| native | raw_return | 900 | -0.0990 | [-0.3241, 0.3469] |
+| native | safe (pp) | 900 | 0.1111 | [0.0000, 0.3333] |
+| native | safe_in_target (pp) | 900 | -3.2222 | [-4.7778, -1.8889] |
+| native | td_speed | 899 | -0.0927 | [-0.0940, -0.0914] |
+| native | total_kg | 899 | 2.2193 | [2.1864, 2.2513] |
+| combined | error_m | 1800 | -0.0733 | [-0.1053, -0.0417] |
+| combined | raw_return | 1800 | -0.2532 | [-0.2596, -0.2466] |
+| combined | safe (pp) | 1800 | 0.0000 | [0.0000, 0.0000] |
+| combined | safe_in_target (pp) | 1800 | 0.7222 | [0.2222, 1.3333] |
+| combined | td_speed | 1800 | -0.0774 | [-0.0792, -0.0758] |
+| combined | total_kg | 1800 | 2.0940 | [2.0624, 2.1252] |
+
+The nominal calibrated results favored FCV for hit rate, first-contact error and speed, with higher fuel use and lower return. In the native simulator FCV had fewer target hits than Sq. Neither finding establishes universal superiority. Secondary paired results with MSanchor, P1 and the same-seed clone are retained in the results file.
+
+Local folder `reports/transfer-20261214/dec15/nominal`, candidate manifest SHA-256 `79b945908c0c67fc219585f15425aa26ca64b1f3f09d97427c2b14bf37ffe28f`, results SHA-256 `6f48dbae902f28a7ca9623ba434a84dc25af9d17666a5e6ba4afa24e63f6ccbe`.
+
+## 2026-12-15 — Candidate lock before the independent nominal simulator test
+
+The six-actor efficiency pilot, data-acquisition study and all development tables are complete, preserving the two missing slots from the horizon pilot. The test has not yet been run as of this lock. Use BC, D, P1, MSanchor, D9, Dlong, Along, Mlong, Sq, FCV, Reuse120, joint-Protected, risk-MixedFCV and fold-FullMean. No data extension arm qualified, and no history actor is eligible for this test. Each uses the unmodified policies for all three training seeds. All 42 checkpoint hashes are fixed. The main comparison is FCV versus Sq. The test has 300 unique starts, repeated across policy seeds and three evaluation environments. No policy changes are allowed from this test. These nominal starts are not a physical generalization or certification trial.
+
+Local pre-score manifest `reports/transfer-20261214/dec15/nominal/candidate.json`, SHA-256 `79b945908c0c67fc219585f15425aa26ca64b1f3f09d97427c2b14bf37ffe28f`.
+
+## 2026-12-15 — Reproduction of the old Pool comparison
+
+The three A-original runs reproduced the 36 reference snapshots with zero maximum tensor difference. All 3,900 final evaluation rows of this control also match Pool exactly. The full data study adds 18 runs including those three reproductions. Independent checks cover 216 snapshot digests and 23,400 final validation episodes with the same reset bank as the first 96 policy fits. Across the six data-study arms there were between one and 14 failures per 3,900 validation trials. None survived the predeclared all-condition safety screen. Better known-command prediction on new data did not translate into a consistently safer, more precise control policy here.
+
+Local digest ledger at `reports/transfer-20261214/dec15/extended-outcomes.json`, SHA-256 `f715b070b83d51809067c16908cede013d9746d0e2a8cb75d208f3d8b148e2f8`.
+
+## 2026-12-15 — Dedicated adaptation flights and policy training
+
+Offline development. Original, recent and combined refer to the twelve historical, twelve additional training-only, and pooled data sets. A uses 360 updates from the raw D policy. B uses 180 updates from Sq, whose earlier training included single-axis identification clips. All 36 A-original snapshots must reproduce the earlier Pool control.
+
+Three policy seeds (31, 32, 33) share 100 development starts per environment. Safety minimum spans the native simulator, two nominal validation models and ten resampled models. Hits include only safe in-target landings and use all starts as denominator. Error, worst-decile error, propellant and speed are safe-only averages on the resampled models. These correlated evaluations do not give a KSP success rate.
+
+| Arm | Min safe /100 | Failures /3900 | Native hits % | Nominal hits % | Resampled hits % | Min resampled hits /100 | Error m | Tail m | Fuel kg | Speed m/s | Return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A-combined | 98 | 8 | 26.000 | 99.000 | 98.367 | 96 | 1.920 | 4.162 | 59.231 | 1.319 | 88.225 |
+| A-original | 98 | 13 | 23.333 | 99.167 | 98.900 | 97 | 1.739 | 3.838 | 58.953 | 1.310 | 88.250 |
+| A-recent | 99 | 1 | 19.667 | 96.333 | 95.433 | 91 | 2.006 | 4.999 | 60.149 | 1.264 | 88.518 |
+| B-combined | 98 | 14 | 22.000 | 99.333 | 99.367 | 98 | 1.659 | 3.566 | 59.026 | 1.306 | 88.204 |
+| B-original | 98 | 13 | 22.333 | 99.500 | 99.333 | 97 | 1.699 | 3.600 | 59.040 | 1.312 | 88.263 |
+| B-recent | 98 | 13 | 22.000 | 99.500 | 99.100 | 96 | 1.708 | 3.752 | 58.956 | 1.305 | 88.271 |
+
+Additional optimization used 74,915,667 imagined transitions with 0 trajectories not reaching predicted contact. Reused controls are excluded from these counts.
+
+Local results under `reports/transfer-20261214/data-extension/actors`. Protocol SHA-256 `6523db34e9cd36effa9711ee76af8a60c99a0a5877a5eead8b4e77586f33fd9c`. Results SHA-256 `fb6cebfddb5bf8e2321d00d7a4b69bdda03681cb21780e5a1ff79a8e4277b3db`. See `docs/apollo-d-transfer.md` for the common model and data conventions.
+
+## 2026-12-15 — Development pilot efficiency in KSP
+
+Local plan SHA-256 `cb02e53caebe43bb3a677877cfa1f101e9e7da0cb7c60cb997ec02b9099745ca`, under `reports/transfer-20261214/flights/efficiency`. Seed 33. 36 planned combinations on 6 requested starts, from 26121560 through 26121565. 36 physical outcomes, 0 infrastructure interruptions and 0 exhausted slots. 6 complete requests. Every attempt restored the paused base (36 checks). All valid physical outcomes stay, including crashes and misses. These are development flights.
+
+The first-round developer screen locked the ranking in `efficiency/selection.json` before final offline tables. The selected checkpoints are listed in `efficiency/chosen.json`. The unmodified BC is the same-seed clone. MS and P1 are archived policies. Sq is the quadratic training variant and FCV combines fractional cost quadrature with upper-tail cost weighting. These actors have different data and training histories.
+
+Independent checks used `agent/scripts/audit_apollo_diagnostic.py` via `double_check.py` and the original flight check. 10,290 decisions and 51,371 physics ticks were verified. The maximum action difference from a fresh call to the frozen actor was 0. The table uses all physical outcomes, safe-only means for error, fuel and speed, and unconditional raw return. Hits are safe touchdowns within 5 m. The final position after settling is diagnostic.
+
+| Policy | Safe | Hits | Settled hits | Error (m) | Fuel (kg) | Speed (m/s) | Settled error (m) | Return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| BC | 6/6 | 0/6 | 0/6 | 9.500 | 78.585 | 0.921 | 9.943 | 84.601 |
+| FCV | 6/6 | 6/6 | 6/6 | 1.927 | 62.616 | 1.254 | 2.004 | 87.973 |
+| MS | 6/6 | 6/6 | 6/6 | 2.159 | 69.438 | 0.967 | 2.221 | 86.966 |
+| P1 | 6/6 | 5/6 | 5/6 | 3.748 | 62.082 | 1.108 | 3.607 | 87.662 |
+| Reuse120 | 6/6 | 6/6 | 6/6 | 2.038 | 60.304 | 1.342 | 2.087 | 88.122 |
+| Sq | 6/6 | 6/6 | 6/6 | 1.582 | 61.561 | 1.286 | 1.615 | 88.171 |
+
+After first touchdown, 9,099 physics intervals were checked. Safe flights with more than one contact onset numbered 3. There were 29 first-touch hits and 29 final hits. Damage was observed in 0 trials, and 0 had broken parts.
+
+Paired differences subtract the right-hand method from the left for each requested start. Error, fuel and speed use pairs where both were safe. Return and safe-hit differences include all paired outcomes. Brackets give percentile intervals on mean differences by resampling common requests. The error sign test is two-sided and exact, excluding ties. These intervals and tests are exploratory and unadjusted for multiple comparisons.
+
+| Pair | Paired / both safe | Δ hits (pp) | Δ error (m), 95% | p sign | Δ fuel (kg), 95% | Δ speed (m/s) | Δ return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sq − MS | 6 / 6 | 0.0 | -0.577 [-1.172, 0.009] | 0.6875 | -7.877 [-8.330, -7.431] | 0.319 | 1.205 |
+| FCV − MS | 6 / 6 | 0.0 | -0.232 [-0.961, 0.374] | 1.0000 | -6.822 [-7.280, -6.370] | 0.287 | 1.006 |
+| Reuse120 − MS | 6 / 6 | 0.0 | -0.121 [-0.859, 0.646] | 1.0000 | -9.134 [-9.590, -8.678] | 0.375 | 1.155 |
+| P1 − MS | 6 / 6 | -16.7 | 1.589 [0.148, 3.367] | 0.2188 | -7.356 [-7.934, -6.665] | 0.141 | 0.695 |
+| BC − MS | 6 / 6 | -100.0 | 7.341 [5.802, 8.513] | 0.0312 | 9.147 [7.941, 10.374] | -0.046 | -2.365 |
+| FCV − Sq | 6 / 6 | 0.0 | 0.345 [-0.003, 0.814] | 0.6875 | 1.055 [0.840, 1.272] | -0.032 | -0.199 |
+
+Across those pairs the largest measured initial differences were 0.394 m in horizontal position, 1.756 m in clearance, 0.380 m/s in velocity and 0.052° in orientation. No correction was applied.
+
+In the preflight prediction audit there were 6,167 overlapping full 6.4 s windows from recorded commands. Averaging the per-seed errors for three checkpoints gives velocity error (m/s) of baseD 3.578, MS 0.866, Dfixed 0.285, Dexpanded 0.296. These are conditioned forecasts.
+
+For simulations starting at the observed resets, mean absolute differences between predicted and measured first-touch miss (m) were expanded 0.761, fixed 0.784, native 5.564, r12 0.480, r18 0.470. The closed-loop predictions and real pilot use distinct dynamics. No predictive metrics change the score or action. See local `statistics.json`, `independent.json`, `paired-evidence.json`, the per-attempt traces and `settling/` for the detailed checks.
+
+All-arm comparison on complete requested starts only. The actors below share 6 requests. Actual resets vary within the original tolerance.
+
+| Policy | Safe | Hits | Mean error when safe (m) | Mean fuel when safe (kg) |
+| --- | ---: | ---: | ---: | ---: |
+| BC | 6/6 | 0/6 | 9.4999 | 78.5846 |
+| FCV | 6/6 | 6/6 | 1.9270 | 62.6160 |
+| MS | 6/6 | 6/6 | 2.1589 | 69.4379 |
+| P1 | 6/6 | 5/6 | 3.7481 | 62.0820 |
+| Reuse120 | 6/6 | 6/6 | 2.0379 | 60.3040 |
+| Sq | 6/6 | 6/6 | 1.5821 | 61.5612 |
+
+## 2026-12-15 — Forecast sensitivity to the additional adaptation flights
+
+Nine context models use frozen D weights, three training seeds and 400 updates per seed and data scope. The original and recent groups have 12 flights each and different coverage. Combined uses all 24. Each entry gives mean velocity vector error in m/s after 6.4 s with known recorded future commands, weighted by overlapping origins per seed and then averaged across seeds. The historical and newer evaluation flights did not enter these fits. These development panels are not an independent KSP test.
+
+| Evaluation panel | Flights | Origins per seed | Original | Recent | Combined |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| dev | 15 | 3465 | 0.3105 | 0.2861 | 0.2539 |
+| historical | 10 | 2117 | 0.3895 | 0.3442 | 0.3309 |
+| linear | 16 | 3745 | 0.3072 | 0.2545 | 0.2293 |
+| horizon | 34 | 7774 | 0.3807 | 0.3252 | 0.3254 |
+
+The recent set alone reduced this error on all four panels versus the original set. The union gave no material further improvement on the full-descent pilot. Navigation performance must be tested separately. Local summary at `reports/transfer-20261214/data-extension/predictions.json` with SHA-256 `52b179b053288ae1f2e3c4cbb86b2dd47fd78594c3df1220a1db5987907f5b0d`.
+
+## 2026-12-15 — Dedicated adaptation acquisition after the second pilot
+
+All 12 of the registered Apollo starts 26121540–26121551 were acquired through the same strict stepping protocol on the nominal base. The controls were frozen before collection. Sq supplied six trajectories and P1 and MSanchor three each across seeds 31–33. The 12 flights yielded 3,661 actions, 18,284 physical ticks and 3,035 usable full airborne samples. Every action was checked against its checkpoint. None of the twelve attempts timed out or was repeated. Each flight has a paused-base receipt. The 5,296 timing batches included 30 exchanges of at least 1 s, up to 1.606 s, with no discontinuity.
+
+All trajectories were marked adaptation only by the recorder. They are excluded from pilot and test outcomes. The data release for fitting checked disjointness from evaluation records. The old set has 12 flights and 3,818 actions, the new set has 12 flights and 3,661 actions, and the union has 24 flights and 7,479 actions. Equal counts of flights do not guarantee equal sequence lengths, trajectory coverage or collector composition. This is an exploratory data ablation. The established fixed-data RQ2 study remains separate.
+
+Local manifests under `reports/transfer-20261214/adaptation/complete.json` and `data-extension/dataset.json`. The audit is in `dec15/adaptation-timing.json`.
+
+## 2026-12-15 — Interim prediction audit on 32 full-descent flights
+
+Frozen at 17:06 UTC+8 while the remaining flights were interrupted. All forecasts use development flights only as evaluation data. The full registered panel remains open. Known-action errors average overlapping 6.4 s precontact windows across these flights and three frozen training seeds, giving equal weight to each window. The separate closed-loop diagnostic begins at the observed initial state and uses the unadjusted pilot policy. First-touch distance discrepancy is MAE of predicted versus observed radial miss, not target error.
+
+| Model | Windows per seed | Velocity m/s | Thrust axis deg | Horizontal position m |
+| --- | ---: | ---: | ---: | ---: |
+| baseD | 7291 | 3.2269 | 51.344 | 5.073 |
+| P1 | 7291 | 1.0468 | 18.765 | 1.805 |
+| MS | 7291 | 0.9108 | 15.388 | 1.617 |
+| D9 | 7291 | 1.4472 | 19.852 | 2.268 |
+| Dmix | 7291 | 1.3021 | 17.486 | 2.202 |
+| Dfixed | 7291 | 0.3896 | 4.887 | 0.671 |
+| Dexpanded | 7291 | 0.4237 | 5.332 | 0.716 |
+
+First-contact radial miss MAE in metres, with usable predictions out of 32 flights, was expanded 1.205 (32/32), fixed 1.305 (32/32), native 7.378 (32/32), r12 1.351 (32/32), r18 1.515 (32/32). The learned models predict first contact only. A raw telemetry audit confirmed 8057 post-contact sample intervals, 28 safe first-contact hits and 28 safe final hits. The original first contact remains authoritative.
+
+Local files in `reports/transfer-20261214/dec15/interim32`. Summary SHA-256 `e59fe1e94636a00a51e12a7219053cb2d50ff66f85cc6036dcf2418e4eb47879`.
+
+## 2026-12-15 — Read-back, interruptions and laptop sleep during the horizon pilot
+
+The first 29 attempts under the earlier host setting included 12 completed flights and 17 clock discontinuities. In the next 24 attempts under the user-reported five-second setting, 20 were complete with 33,989 verified physics ticks, 6,805 control actions and 9,639 exchanges. 356 of those exchanges took at least 1 s, with a maximum of 4.551 s. There was one clock discontinuity and three other infrastructure failures. The order, start distribution, link and laptop state were not controlled between periods. This is an interim tally through 17:06 China time and not a causal estimate. Earlier interruption counts and the two exhausted combinations stand.
+
+- During the first laptop lid closure at 15:06:35, MS attempt 1 on request 26121432 hit a client-side step deadline. Step 266 included a 9.427 s exchange. MS attempt 2 disconnected before the initial base check, leaving no commands, no episode and an empty trace. It still used one attempt. The later read-only check at 15:16 verified the paused nominal base. `restored.json` on this slot carries a readback-only marker. The preregistered program expects an initial receipt on every attempt. The `dec15/resume_checked.py` reader explicitly checks the empty preflight failure and delegates all other slots to the original verifier. No initial receipt or episode was synthesized. MS attempt 3 finished safely inside the target.
+- macOS reported another lid closure at 16:58:31 followed by repeated sleeps. The first Along attempt on request 26121435 observed a 1.82 s game-time jump with a 6.736 s exchange. The second failed before a control step could start. A later restore call lost its connection. At 17:05 the read-only probe saw the same active vessel running with 45 parts, down from 46. There was no verified controlled trajectory or touchdown. The potential damage after control was lost remains recorded as an operational incident separate from the measured landing results. After rechecking exclusive access, vessel identity and load count, the program restored the registered base and verified it paused at 17:06:12 with 46 parts and 4,858.5 kg. The new inter-flight guard checks lid state and never changes the host or laptop power settings.
+
+A recheck of the 32 completed full-descent flights through that point found 32 safe, 28 in target with 10,951 actions and 54,694 verified physics ticks. On the four starts completed by every actor the mean first-contact errors were 9.523 m for D, 1.584 m for Dlong, 0.885 m for Along and 2.024 m for MSanchor. The four D landings missed the target and the other three policies hit it four times each. Across the two pilots there were 48 physical outcomes, 16,540 verified actions and 82,602 verified ticks. These are interim counts only. All physical outcomes from the first two panels remain evaluation-only.
+
+Receipts are in `reports/transfer-20261214/recovery` and timing lineage in `dec15/five-seconds.json`, `dec15/timing_blocks.py`, `dec15/wall-sleep.log` and `dec15/wall-sleep2.log`.
+
+## 2026-12-15 — Independent tally of transfer development results
+
+The matched dynamics, gradient mixing, memory policy, identification by loss, and model omission studies contain 35 reported rows. The memory control is the same Equal arm as in gradient mixing, and two identification by loss controls repeat Pool and Mix. This leaves 32 distinct training configurations and 96 policy fits with seeds 31, 32 and 33. At the December 14 pause, 21 fits were already complete. The present run finished 75. This count excludes the separate response model fits and post hoc inspection of earlier states.
+
+The verifier checked 1,152 policy file digests and independently recounted the 136,500 final evaluation records, including the three repeated controls, on the same 100 validation reset IDs. All safe statuses and safe in-target counts matched the results tables. These correlated development episodes do not constitute 136,500 independent trials. Training in the 96 fits accounted for 411,157,262 imagined transitions, with 2,643 trajectories failing to reach predicted touch. The simulator test and generalization manifests are excluded.
+
+Local evidence at `reports/transfer-20261214/dec15/verified-outcomes.json` with SHA-256 `6b941c04f5dad0b42fc26d51744000d49e3781d059a037cc56d9d8b89e97c9ff`. The script is `dec15/verify_outcomes.py`.
+
+## 2026-12-15 — Identification data and upper-tail training
+
+Offline development. Nine cells at 360 updates from the same raw D actor. Fixed uses the twelve historical flights. Plus adds the six single-axis clips. Mixed alternates the two. Step, CV and FCV use quadratic, tail and tail with fractional contact losses. FixedStep and MixedStep reuse two exact matched-dynamics baselines.
+
+Three policy seeds (31, 32, 33) share 100 development starts per environment. Safety minimum spans the native simulator, two nominal validation models and ten resampled models. Hits include only safe in-target landings and use all starts as denominator. Error, worst-decile error, propellant and speed are safe-only averages on the resampled models. These correlated evaluations do not give a KSP success rate.
+
+| Arm | Min safe /100 | Failures /3900 | Native hits % | Nominal hits % | Resampled hits % | Min resampled hits /100 | Error m | Tail m | Fuel kg | Speed m/s | Return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| FixedCV | 100 | 0 | 9.667 | 100.000 | 99.767 | 99 | 1.646 | 3.586 | 63.926 | 1.131 | 88.232 |
+| FixedFCV | 99 | 10 | 22.667 | 99.667 | 99.467 | 98 | 1.703 | 3.639 | 61.117 | 1.222 | 88.073 |
+| FixedStep | 98 | 13 | 23.333 | 99.167 | 98.900 | 97 | 1.739 | 3.838 | 58.953 | 1.310 | 88.250 |
+| MixedCV | 100 | 0 | 5.333 | 100.000 | 99.667 | 99 | 1.635 | 3.574 | 66.037 | 1.068 | 87.994 |
+| MixedFCV | 100 | 0 | 13.333 | 100.000 | 99.900 | 99 | 1.616 | 3.424 | 62.559 | 1.178 | 88.394 |
+| MixedStep | 99 | 1 | 13.333 | 99.833 | 99.567 | 98 | 1.635 | 3.634 | 61.651 | 1.212 | 88.494 |
+| PlusCV | 100 | 0 | 2.667 | 99.833 | 99.733 | 99 | 1.583 | 3.552 | 66.389 | 1.051 | 87.934 |
+| PlusFCV | 99 | 6 | 11.667 | 99.833 | 99.733 | 99 | 1.605 | 3.466 | 62.634 | 1.184 | 88.112 |
+| PlusStep | 100 | 0 | 11.000 | 100.000 | 99.433 | 98 | 1.629 | 3.733 | 61.864 | 1.198 | 88.474 |
+
+Additional optimization used 126,513,141 imagined transitions with 0 trajectories not reaching predicted contact. Reused controls are excluded from these counts.
+
+Local results under `reports/transfer-20261214/risk-transfer`. Protocol SHA-256 `cf9e0eaccb266437e46ddb509ab1914681ba2292c1b231e82e8f37ada6da81fa`. Results SHA-256 `d9d0bad8253e2f72e17ee9bccf10169ef61ab364c0685aae5fbc2a95240cb359`. See `docs/apollo-d-transfer.md` for the common model and data conventions.
+
+## 2026-12-15 — Removing complete data groups in policy training
+
+Offline development. All cells start from the same FCV checkpoint. 180 paired updates with 32 starts per update. One or both response models may omit a whole save or collector. Mean averages per-trajectory cost over two dynamics estimates. Robust also weights the larger cost.
+
+Three policy seeds (31, 32, 33) share 100 development starts per environment. Safety minimum spans the native simulator, two nominal validation models and ten resampled models. Hits include only safe in-target landings and use all starts as denominator. Error, worst-decile error, propellant and speed are safe-only averages on the resampled models. These correlated evaluations do not give a KSP success rate.
+
+| Arm | Min safe /100 | Failures /3900 | Native hits % | Nominal hits % | Resampled hits % | Min resampled hits /100 | Error m | Tail m | Fuel kg | Speed m/s | Return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| BothMean | 100 | 0 | 13.667 | 100.000 | 99.833 | 99 | 1.630 | 3.507 | 61.919 | 1.192 | 88.508 |
+| BothRobust | 100 | 0 | 12.667 | 100.000 | 99.833 | 99 | 1.626 | 3.488 | 62.234 | 1.181 | 88.470 |
+| CollectorMean | 100 | 0 | 15.000 | 100.000 | 99.767 | 99 | 1.632 | 3.509 | 61.781 | 1.198 | 88.531 |
+| CollectorRobust | 100 | 0 | 13.667 | 100.000 | 99.800 | 99 | 1.626 | 3.493 | 62.046 | 1.189 | 88.501 |
+| FullMean | 100 | 0 | 16.667 | 100.000 | 99.867 | 99 | 1.640 | 3.489 | 61.631 | 1.203 | 88.553 |
+| FullRobust | 100 | 0 | 16.333 | 100.000 | 99.833 | 99 | 1.639 | 3.491 | 61.706 | 1.201 | 88.543 |
+| SaveMean | 100 | 0 | 15.333 | 100.000 | 99.800 | 99 | 1.633 | 3.509 | 61.787 | 1.196 | 88.525 |
+| SaveRobust | 100 | 0 | 13.667 | 100.000 | 99.833 | 99 | 1.624 | 3.476 | 62.039 | 1.187 | 88.496 |
+
+Additional optimization used 64,369,956 imagined transitions with 0 trajectories not reaching predicted contact. Reused controls are excluded from these counts.
+
+Local results under `reports/transfer-20261214/folds/actors`. Protocol SHA-256 `39b99c0c482e82768604809823d953c978a24bf0d2b5732d5a2f2eac4f83ee30`. Results SHA-256 `f60a4a02da064dd977d29bb73ac5d71ae00bf1ad75c50bbd057f8bd5c14eb08a`. See `docs/apollo-d-transfer.md` for the common model and data conventions.
+
+## 2026-12-15 — First resumed flight after a user-reported five-second kRPC hold setting
+
+The user reported setting the kRPC tick hold timeout to five seconds on the game host. The old value was not observed. The client cannot independently confirm the setting in kRPC 0.7.0. A read-only check at 14:57 UTC+8 confirmed a paused, nominal Apollo base with exclusive client access. The run resumed with the original game runner and strict timing. All attempts before the change were retained. The first two slots for this start remained exhausted. The optional paused latency screening was no longer used to delay a flight.
+
+Horizon request 26121432, Mlong attempt 4, had 457 verified boundaries and 1,622 physical ticks in 325 actions. All 15 exchanges lasting at least one second were retained, with a 1.672 s peak and zero clock discontinuities. The first physical result for this slot was a safe landing 0.957 m from the target using 73.586 kg. The registered base was restored and verified paused. All three previous attempts on this slot had been interrupted. This is consistent with a longer hold tolerating delays. It does not establish the previous threshold, isolate the source of latency, or demonstrate fleet-wide reliability.
+
+Evidence under `reports/transfer-20261214/flights/horizon/26121432_Mlong_3`. The earlier set is fixed in `dec15/five-seconds.json`.
+
+## 2026-12-15 — Memory safety over optimization
+
+Post hoc inspection of previously saved checkpoints, after seeing the primary outcome and partial validation. The six arms include the original non-recurrent Equal baseline. All share policy seeds 31–33 and the same 100 development resets across 13 environments per seed. There are 3,900 correlated evaluations per row. Minimum safe is per block of 100. Speed breaches use the actual first-touch limit of 2 m/s. This diagnostic does not replace the registered final budget, nominate a flight policy or access reserved tests.
+
+| Network | Updates | Safe | Min safe | Native hits % | Nominal hits % | Resampled hits % | Overspeed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Equal | 60 | 3900 | 100 | 100.00 | 52.17 | 51.57 | 0 |
+| Equal | 80 | 3900 | 100 | 99.33 | 67.17 | 66.07 | 0 |
+| Equal | 100 | 3900 | 100 | 100.00 | 67.33 | 66.40 | 0 |
+| Equal | 120 | 3900 | 100 | 100.00 | 71.67 | 70.37 | 0 |
+| Equal | 240 | 3900 | 100 | 100.00 | 74.17 | 73.93 | 0 |
+| LastFrozen | 60 | 3900 | 100 | 100.00 | 93.17 | 93.43 | 0 |
+| LastFrozen | 80 | 3900 | 100 | 100.00 | 99.83 | 99.43 | 0 |
+| LastFrozen | 100 | 3900 | 100 | 100.00 | 100.00 | 99.77 | 0 |
+| LastFrozen | 120 | 3887 | 99 | 100.00 | 99.67 | 99.43 | 13 |
+| LastFrozen | 240 | 146 | 0 | 0.00 | 3.17 | 4.23 | 3754 |
+| HistoryFrozen | 60 | 3900 | 100 | 100.00 | 99.17 | 99.43 | 0 |
+| HistoryFrozen | 80 | 3900 | 100 | 100.00 | 99.50 | 99.67 | 0 |
+| HistoryFrozen | 100 | 3565 | 73 | 96.00 | 90.50 | 90.97 | 335 |
+| HistoryFrozen | 120 | 647 | 0 | 1.00 | 15.50 | 18.37 | 3253 |
+| HistoryFrozen | 240 | 0 | 0 | 0.00 | 0.00 | 0.00 | 3900 |
+| LastJoint | 60 | 3900 | 100 | 100.00 | 96.83 | 94.87 | 0 |
+| LastJoint | 80 | 3900 | 100 | 100.00 | 100.00 | 99.60 | 0 |
+| LastJoint | 100 | 3900 | 100 | 100.00 | 100.00 | 99.93 | 0 |
+| LastJoint | 120 | 3869 | 98 | 99.33 | 99.17 | 99.20 | 31 |
+| LastJoint | 240 | 0 | 0 | 0.00 | 0.00 | 0.00 | 3900 |
+| HistoryJoint | 60 | 3900 | 100 | 100.00 | 99.17 | 99.20 | 0 |
+| HistoryJoint | 80 | 3855 | 97 | 99.33 | 98.50 | 98.40 | 45 |
+| HistoryJoint | 100 | 1696 | 0 | 34.67 | 44.83 | 44.10 | 2204 |
+| HistoryJoint | 120 | 0 | 0 | 0.00 | 0.00 | 0.00 | 3900 |
+| HistoryJoint | 240 | 0 | 0 | 0.00 | 0.00 | 0.00 | 3900 |
+| RandomJoint | 60 | 3900 | 100 | 100.00 | 96.17 | 95.50 | 0 |
+| RandomJoint | 80 | 3900 | 100 | 100.00 | 99.50 | 98.97 | 0 |
+| RandomJoint | 100 | 3693 | 80 | 94.67 | 94.50 | 94.53 | 207 |
+| RandomJoint | 120 | 1618 | 0 | 32.67 | 42.17 | 42.23 | 2282 |
+| RandomJoint | 240 | 0 | 0 | 0.00 | 0.00 | 0.00 | 3900 |
+
+At update 240, 19,354 of 19,500 evaluations of the five history-dependent policies exceeded the speed limit. The other 146 landed safely. On the native, R12 and R18 environments only, the history policies landed safely on 19 of 4,500 trials. Disabling history on the same trained networks led to 4469 safe outcomes. This is a diagnostic intervention, distinct from the independently trained Equal policy. The encoder and memory projection had different learning rates from the original network, and their individual contributions were not isolated.
+
+Local plan and all results under `reports/transfer-20261214/dec15/memory-curve/`.
+
+## 2026-12-15 — Boundary interruptions during the full-descent pilot
+
+As of 14:30 UTC+8 there were 12 completed flights and 17 infrastructure interruptions in this pilot. For the first two starts combined, 12 completed flights had per-flight median exchange times of 324–341 ms and no batch of 1 s or more. Two interrupted attempts from these starts are counted in the pilot but excluded from this successful-flight reference.
+
+The first 15 attempts for request 26121432 all stopped because the game clock had moved by 1–22 additional ticks at a boundary. The preceding client processing gap never exceeded 7.03 ms anywhere on these 15 flights. Median exchange times by flight were 396–428 ms. In 14 of the 15 the failing batch took at least 1 s. In the other case the preceding batch took 1.808 s and the failing batch 0.603 s. The latter case is a reason to check every game timestamp independently. Two slots had exhausted six attempts each. The first three Mlong attempts also failed. All 15 have restored-base receipts.
+
+The exchange measure includes local library calls, network, SSH, server scheduling and game execution. These selected observations do not measure the server setting or establish which component caused the delay. kRPC 0.7.0 client documentation for HoldTick and NextTick allows expiry without an explicit notification. A local socket deadline is separate. The setup was unchanged on the host. The trace comparison can be replayed in `reports/transfer-20261214/dec15/boundary_review.py`. Individual hashes and durations are in `timing-first15.json`.
+
+## 2026-12-15 — Response history in the closed loop
+
+Offline development. Compare the Equal feedforward control with one-transition and recurrent policies at 240 updates. No domain flag, no feedback from game results. Frozen holds the prediction encoder fixed, Joint optimizes it together with the policy. RandomJoint uses random initialization. The wrapper dec15/memory_run.py supplies the missing Drive, closed and summarize imports without changing the locked program. The five zero-initialized readouts matched the parent policy on the same validation panel. Offline only.
+
+Three policy seeds (31, 32, 33) share 100 development starts per environment. Safety minimum spans the native simulator, two nominal validation models and ten resampled models. Hits include only safe in-target landings and use all starts as denominator. Error, worst-decile error, propellant and speed are safe-only averages on the resampled models. These correlated evaluations do not give a KSP success rate.
+
+| Arm | Min safe /100 | Failures /3900 | Native hits % | Nominal hits % | Resampled hits % | Min resampled hits /100 | Error m | Tail m | Fuel kg | Speed m/s | Return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Equal | 100 | 0 | 100.000 | 74.167 | 73.933 | 60 | 4.184 | 6.119 | 66.460 | 1.110 | 87.612 |
+| HistoryFrozen | 0 | 3900 | 0.000 | 0.000 | 0.000 | 0 | — | — | — | — | -108.318 |
+| HistoryJoint | 0 | 3900 | 0.000 | 0.000 | 0.000 | 0 | — | — | — | — | -108.055 |
+| LastFrozen | 0 | 3754 | 0.000 | 3.167 | 4.233 | 0 | — | — | — | — | -100.702 |
+| LastJoint | 0 | 3900 | 0.000 | 0.000 | 0.000 | 0 | — | — | — | — | -108.846 |
+| RandomJoint | 0 | 3900 | 0.000 | 0.000 | 0.000 | 0 | — | — | — | — | -108.445 |
+
+Additional optimization used 46,232,320 imagined transitions with 0 trajectories not reaching predicted contact. Reused controls are excluded from these counts.
+
+Local results under `reports/transfer-20261214/memory/control`. Protocol SHA-256 `2a6928da73a65c3b047fd1e8aceeea58d938b181bb471ad25320b714c70237e7`. Results SHA-256 `9900acef39f8ee7618b6ba2ec1d9ff601386f2c1ec051e39c01282d4e604b2a9`. See `docs/apollo-d-transfer.md` for the common model and data conventions.
+
+## 2026-12-15 — Source and target gradients
+
+Offline development. A shared Affine u120 start, 240 updates, 32 paired initial states per update. Equal averages two gradients. Unit normalizes them, Low reduces the source weight, and Protected variants remove conflicting components of the normalized source gradient. Target optimizes the adapted environment alone.
+
+Three policy seeds (31, 32, 33) share 100 development starts per environment. Safety minimum spans the native simulator, two nominal validation models and ten resampled models. Hits include only safe in-target landings and use all starts as denominator. Error, worst-decile error, propellant and speed are safe-only averages on the resampled models. These correlated evaluations do not give a KSP success rate.
+
+| Arm | Min safe /100 | Failures /3900 | Native hits % | Nominal hits % | Resampled hits % | Min resampled hits /100 | Error m | Tail m | Fuel kg | Speed m/s | Return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Equal | 100 | 0 | 100.000 | 74.167 | 73.933 | 60 | 4.184 | 6.119 | 66.460 | 1.110 | 87.612 |
+| Low | 100 | 0 | 10.333 | 99.833 | 99.300 | 98 | 1.753 | 3.874 | 63.493 | 1.134 | 88.323 |
+| LowProtected | 100 | 0 | 8.000 | 99.667 | 99.167 | 97 | 1.773 | 3.940 | 63.657 | 1.130 | 88.293 |
+| Protected | 100 | 0 | 14.667 | 100.000 | 99.400 | 98 | 1.770 | 3.819 | 63.924 | 1.133 | 88.280 |
+| Target | 100 | 0 | 7.000 | 99.667 | 98.933 | 97 | 1.752 | 3.930 | 63.529 | 1.132 | 88.306 |
+| Unit | 100 | 0 | 100.000 | 34.500 | 35.000 | 24 | 5.393 | 7.354 | 65.624 | 1.120 | 87.604 |
+
+All 77 prior saved policies and corresponding traces are unchanged, including 17 replayed intermediate checkpoints. There were 0 incomplete training trajectories across 70,403,378 imagined steps.
+
+Local results under `reports/transfer-20261214/compatibility/joint`. Protocol SHA-256 `e181f289f6ea09e1ddb743a856e708e2b01dd76969dd7957176f00792d73327c`. Results SHA-256 `59b207fca5d726d0f519b0143eb53bb3a4ca63e3f72089312e68b4f41a4bf51d`. See `docs/apollo-d-transfer.md` for the common model and data conventions.
+
+## 2026-12-15 — Early failure of the one-transition policy
+
+Offline diagnostic for LastFrozen, policy seed 33 at the registered update 240. On the common 100 validation starts in each of R12 and R18 there were 200 contacts, of which 182 were within 5 m. All 200 exceeded the 2 m/s touchdown speed limit. Mean speed across these contacts was 2.328 m/s. All 200 were crashes and the safe in-target count was zero. On all 13 validation environments combined, 1 of 1,300 simulated attempts landed safely. This is an intermediate negative outcome for one training seed. It prevents this version being accepted for flight even if other seeds succeed.
+
+The source is `reports/transfer-20261214/memory/control/LastFrozen/s33/v240.json`. `dec15/memory_run.py` provides three missing evaluation imports. The report in `dec15/memory_score.py` preserves every failure and marks a maximum of conditional means undefined when any component has zero safe episodes. Its results are checked against the original summary whenever that summary is defined. The memory-control protocol remains `2a6928da73a65c3b047fd1e8aceeea58d938b181bb471ad25320b714c70237e7`. No data from this run change the acceptance rules.
+
+## 2026-12-15 — Sensitivity to training flight coverage
+
+The original twelve training flights crossed four named starts with three collection policies. For each of D seeds 31, 32 and 33 we refit eight context responses from scratch using 400 updates of 128 samples. There were 24 fits in all. Full-data controls reproduced the prior response tensors exactly. The remaining fits excluded an entire save or an entire controller, including that group's data in neither normalization nor gradient steps. The model design had previously used these records. The analysis diagnoses sensitivity and does not create an independent test.
+
+| Exclusion during fitting | Training flights | Error on omitted groups at 6.4 s (m/s) | Axis error (degrees) |
+| --- | ---: | ---: | ---: |
+| None, in sample | 12 | 0.1443 | 1.661 |
+| One named start at a time | 9 | 0.4938 | 6.508 |
+| One collector at a time | 8 | 0.3122 | 3.996 |
+
+On the separate 15-flight historical development panel, mean velocity error was 0.3105 m/s using the full data, 0.5477 without start 07 and 0.5196 without start 10. Leaving out 00 or 18 gave 0.3061 and 0.3153. Omitting the scripted controller gave 0.4637. These results motivate sampling more starts while retaining multiple controllers. The effects include differences in effective flight count, policy and trajectory coverage. The prediction comparison never changes a recorded first touch or trains on subsequent evaluation flight data.
+
+Local scope `reports/transfer-20261214/folds/`, protocol SHA-256 `1a5154342378c757173c8397d6ea63ac47fd4ef9cad94b5f57c1b9f15a9e7d9d`, per-window weighted results in `results.json`. Input manifests are checked by `fold_fit.py`.
+
+## 2026-12-15 — Matched D initialization and dynamics
+
+Offline development. Six dynamics choices share the unadapted D policy per seed, 360 Adam updates and the same 23,040 training starts. Source continues training in the original D model. Legacy uses the previous MS dynamics. Static, Response and Pool use D with affine, nonlinear and three nonlinear fits respectively. Mix adds three models with six extra single-axis sequences. These are continued policies. The original zero-shot D and MSanchor are separate baselines.
+
+Three policy seeds (31, 32, 33) share 100 development starts per environment. Safety minimum spans the native simulator, two nominal validation models and ten resampled models. Hits include only safe in-target landings and use all starts as denominator. Error, worst-decile error, propellant and speed are safe-only averages on the resampled models. These correlated evaluations do not give a KSP success rate.
+
+| Arm | Min safe /100 | Failures /3900 | Native hits % | Nominal hits % | Resampled hits % | Min resampled hits /100 | Error m | Tail m | Fuel kg | Speed m/s | Return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy | 100 | 0 | 3.000 | 83.167 | 82.500 | 37 | 3.278 | 5.953 | 86.129 | 0.905 | 84.673 |
+| Mix | 99 | 1 | 13.333 | 99.833 | 99.567 | 98 | 1.635 | 3.634 | 61.651 | 1.212 | 88.494 |
+| Pool | 98 | 13 | 23.333 | 99.167 | 98.900 | 97 | 1.739 | 3.838 | 58.953 | 1.310 | 88.250 |
+| Response | 98 | 2 | 24.000 | 99.333 | 99.367 | 98 | 1.724 | 3.745 | 59.330 | 1.291 | 88.743 |
+| Source | 16 | 1153 | 75.000 | 38.000 | 38.000 | 7 | 4.678 | 7.743 | 48.888 | 1.742 | 29.756 |
+| Static | 61 | 567 | 18.333 | 78.667 | 78.500 | 54 | 2.697 | 5.490 | 51.237 | 1.652 | 60.653 |
+
+The two incomplete arms replayed all 16 previously exported intermediate checkpoints and traces exactly. All 208 earlier checkpoints are unchanged. In 103,638,467 imagined transitions, 2,643 simulated training trajectories did not reach predicted contact (Legacy 32 had one, Legacy 33 had 2,642). These remain accounted for. In development the Response arm had two unsafe landings on the native simulator, Pool had 13 across environments, and Mix had one on the native simulator. None met the all-condition safety screen. Per the predeclared fallback, the next game pilot includes BC, MSanchor, P1, Sq, FCV and Reuse120. No flight performance inferred.
+
+Local results under `reports/transfer-20261214/matched`. Protocol SHA-256 `a3286b28897de44660f7ad6f927afc659acdd72d76a72bfee56b17b9be7816dc`. Results SHA-256 `2b6c57157483b5c9fba49528a8e90d30b3cc5d746af57e1829b651ac67f11671`. See `docs/apollo-d-transfer.md` for the common model and data conventions.
+
+## 2026-12-14 — D transfer pause and handoff
+
+At 20:37 UTC+8 the nominal game was restored and paused, with no remaining local kRPC listeners or training processes. The global `reports/transfer-20261214/PAUSE` marker prevents a fresh slot in the current live runners. The [handoff](apollo-d-pause.md) records remaining tasks and the [replication guide](apollo-d-transfer.md) explains the models and data. This snapshot uses the local working tree based on `00ec635b5d95aeb16dc19fce5880a6ab6ef26461`, including uncommitted changes. The source and input audit is `provenance/paused-2037.json` under this study root, SHA-256 `9cd93c2292449bfe9da442a9df3d45605e3449e82b74efd2192de88ab5c1daff`. It verifies 249 input references across 18 protocols. Additional partial-job counts below were checked separately. These local files and weights are excluded from Git.
+
+| Seed 33 KSP development group | Planned | Physical | Safe | Safe in target | Interrupted flights | Actions | Physics ticks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linear responses | 16 | 16 | 16 | 15 | 2 | 5,589 | 27,908 |
+| Full descent, partial | 36 | 11 | 11 | 9 | 1 | 3,826 | 19,106 |
+
+These 27 physical outcomes, 9,415 actions and 47,014 valid ticks describe work completed across **different** actors. They do not estimate any single actor's success rate. The original raw policies were reproduced with zero action discrepancy. Every attempt has a checked nominal paused restoration, including the recovery below. The next unfilled slot is MSanchor for request 26121431, followed by 24 slots on 26121432–26121435. There is no final horizon table or selection. Only one requested start currently has all six policies.
+
+In the two available D-to-Dlong pairs (26121430 and 26121431), first-contact miss changed from 9.315 and 7.682 m to 1.231 and 1.139 m, respectively. Mean error was 8.499 vs 1.185 m. All four landings were safe. The mean over the same two D9-to-Along pairs changed from 1.146 to 0.672 m. These are pair-specific descriptive statistics, including the partially filled second block. They have different denominators from the balanced all-actor table and cannot establish general improvement.
+
+The successful 337-step Along episode for request 26121431 ended before a timeout while loading the base. Its 1,681 physics ticks and physical outcome were retained. A new read-only observation found the expected loaded vessel with the game unpaused. A separate recovery checked identity and sole-client access, reloaded the registered save and verified a paused 46-part nominal Mun base at 4,858.5 kg. The `recovery/along31-a-r1-receipt.json` links original digests to that later check. The next flight used the original protocol and also restored the base. This post-flight recovery is separate from the three in-flight interruptions. The host tick timeout was unchanged.
+
+| Offline experiment | Complete runs | Saved interrupted runs | Evaluation coverage |
+| --- | ---: | --- | --- |
+| Matched dynamics | 16 / 18 | Mix 31 at 150/360, Mix 32 at 330/360 | Seed 33 only, 72 checkpoint evaluations |
+| Joint gradients | 5 / 18 | Unit 31 at 120/240, Protected 33 at 220/240 | No completed evaluation sets |
+
+`pause_inventory.py` checked 208 and 77 policy checkpoints respectively, including all saved partial traces, finite weights and stored hashes where available. The partial training index is `pause-20261214/training.json` (`7d57194693534f8ff48bcc0149fde4e7cdd1c010b974880c3104cede6c444142`). The corresponding pilot ledger is `pause-20261214/live.json` (`3f9f2b72b812ce361b3960bfdd394686a31461eb902f28a829b7f786fbf10532`). Policies have no Adam or scheduler snapshots. An interrupted arm must replay the identical scheduled trajectory from its initial policy and compare all existing snapshots, never silently changing the optimization history. The 12 new training flights, group-deletion fits, risk-transfer grid and recurrent control training have not begun. No performance results are attributed to those plans.
+
+The local pause audit passed compilation and the offline project unittest suite (187 discovered with 3 skipped). All 44 targeted agent tests for diagnostic auditing, identification, actuator dynamics and descent fitting passed. The checks are limited to the named suites.
+
+## 2026-12-14 — Transport evidence across four completed flight groups
+
+The local diagnostic `reports/transfer-20261214/latency_audit.py initial linear` independently recomputed UT changes from all trace timestamps and checked durations and discontinuities against `timing.json`. The A/D, MSanchor/P1, missing-request repeat and linear-response development groups contributed 58 restored attempts, with 37 physical results and 21 interrupted attempts. Of the latter, 17 came from the A/D group. The repeatability check remains separate in all policy comparisons. The timing study does not include ongoing flights.
+
+Across 21,612 batch exchanges, all 21 discontinuities were positive advances between groups, spanning 2–27 physics ticks. The client gap between receiving the previous group and submitting the failing group was 0.67–3.66 ms, median 2.87 ms. Median elapsed exchange duration was 1.395 s for failing groups and 0.355 s for all groups in completed runs. In 19 interrupted attempts, the failing exchange was the slowest of the attempt. In both other attempts the previous exchange exceeded one second. Six groups within completed runs also exceeded a second, and one interrupted run had a failure with both neighboring durations below a second.
+
+This associates the interruptions with long exchanges more strongly than with local policy computation. It does not isolate transport latency, remote kRPC scheduling or game load. The server's hold setting was never read or changed. The duration analysis is retrospective, censored at the first failure and affected by the time of day and request mix. It establishes no timeout constant. Strict timing checks and rejection of incomplete episodes remain in effect. Source digests and exact distributions are recorded in `transport-audits/initial.json`.
+
+## 2026-12-14 — Can recent commands and motion predict the next response?
+
+Local diagnostic only. In `reports/transfer-20261214/memory`, `forecast.json` (SHA-256 `ce385d17335124d81e60ec258f8e2882ffc3bdb5a2ac7278f51942205259d108`) precedes training. The three model initializations each used 1,000 updates on the same balanced draws of 64 source and 64 fixed KSP windows of length 16. Each uses observations and executed controls from 400 source demonstrations and the fixed 12 KSP flights. No adaptation or evaluation flights enter these draws. The 15 nominal and 10 expanded historical evaluation flights are development diagnostics. Windows and the multiple training seeds are not independent new flights.
+
+Before each 0.1 s response, the decoder sees current and previous actions, body rate and the world vertical in body coordinates. It forecasts the next change in velocity and body rate. The 24-dimensional feature is zero, from the most recent completed transition, or from a recurrent history. Features use actions, orientation, angular velocity and measured increments. No target, position, flight identifier, simulator identifier, future response or reward enters the history. The control study must separately determine whether these prediction gains improve the policy. This design is informed by [memory-based control](https://www.roboticsproceedings.org/rss16/p031.html) and [RMA](https://arxiv.org/abs/2107.04034).
+
+| History | Nominal velocity (m/s) | Nominal rate (rad/s) | Expanded velocity (m/s) | Expanded rate (rad/s) |
+| --- | ---: | ---: | ---: | ---: |
+| None | 0.008901 | 0.004844 | 0.008061 | 0.003686 |
+| One response | 0.008720 | 0.004015 | 0.007710 | 0.002809 |
+| Recurrent | 0.008346 | 0.003977 | 0.007084 | 0.002722 |
+
+Values are the mean of three per-seed one-step vector RMSEs over 4,410 nominal and 2,747 expanded full airborne steps. The historical nominal angular-rate RMSE difference between using the last transition and all preceding transitions is only 0.000039 rad/s. These quantities have a different horizon and aggregation from the open-loop rollout errors. See `forecast_results.json`. In the separate policy implementation, `memory_check.py` checked zero initial contribution, strict causality, reset, batch independence, heading invariance, checkpoint parity and the mapping to native commands. Maximum observed discrepancy in the mapping was below 2.1e-7. These are offline tests, with no live controller change.
+
+## 2026-12-14 — Development pilot horizon in KSP
+
+Local plan SHA-256 `ecef7f57a02ff4424e92d0ee5f8f2aac88e44a0d761321223306b970bcada7f4`, under `reports/transfer-20261214/flights/horizon`. Seed 33. 36 planned combinations on 6 requested starts, from 26121430 through 26121435. 34 physical outcomes, 21 infrastructure interruptions and 2 exhausted slots. 5 complete requests. There are 55 paused-base checks, including the later read-only recheck on the connection failure before reset. For that single attempt dec15/resume_checked.py validates an empty trace and consumes a retry. The pilot started December 14 and ended December 15. A separate interruption after lost control left 45 parts before recovery, outside the physical scoring table. See the incident in the December 15 read-back entry. All valid physical outcomes stay, including crashes and misses. These are development flights.
+
+D, D9 and MS are the original D actor, its linear-response adaptation and MSanchor. Dlong, Along and Mlong start from these three respectively. They receive 120 additional updates through the learned D models, on full descents. The training conditions include access to the corresponding fitted responses.
+
+Independent checks used `agent/scripts/audit_apollo_diagnostic.py` via `double_check.py` and the original flight check. 11,662 decisions and 58,245 physics ticks were verified. The maximum action difference from a fresh call to the frozen actor was 0. The table uses all physical outcomes, safe-only means for error, fuel and speed, and unconditional raw return. Hits are safe touchdowns within 5 m. The final position after settling is diagnostic.
+
+| Policy | Safe | Hits | Settled hits | Error (m) | Fuel (kg) | Speed (m/s) | Settled error (m) | Return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Along | 5/5 | 5/5 | 5/5 | 0.947 | 76.876 | 0.932 | 1.058 | 86.127 |
+| D | 5/5 | 0/5 | 0/5 | 9.906 | 80.094 | 1.033 | 10.408 | 84.751 |
+| D9 | 6/6 | 6/6 | 6/6 | 2.090 | 81.821 | 0.828 | 2.074 | 84.598 |
+| Dlong | 6/6 | 6/6 | 6/6 | 1.942 | 80.640 | 0.870 | 2.106 | 85.110 |
+| MS | 6/6 | 6/6 | 6/6 | 1.770 | 73.017 | 1.026 | 1.891 | 85.994 |
+| Mlong | 6/6 | 6/6 | 6/6 | 1.714 | 71.318 | 1.092 | 1.742 | 86.148 |
+
+After first touchdown, 8,557 physics intervals were checked. Safe flights with more than one contact onset numbered 2. There were 29 first-touch hits and 29 final hits. Damage was observed in 0 trials, and 0 had broken parts.
+
+Paired differences subtract the right-hand method from the left for each requested start. Error, fuel and speed use pairs where both were safe. Return and safe-hit differences include all paired outcomes. Brackets give percentile intervals on mean differences by resampling common requests. The error sign test is two-sided and exact, excluding ties. These intervals and tests are exploratory and unadjusted for multiple comparisons.
+
+| Pair | Paired / both safe | Δ hits (pp) | Δ error (m), 95% | p sign | Δ fuel (kg), 95% | Δ speed (m/s) | Δ return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dlong − D | 5 / 5 | 100.0 | -8.149 [-8.777, -7.299] | 0.0625 | 0.123 [-0.574, 0.888] | -0.179 | 0.896 |
+| Along − D9 | 5 / 5 | 0.0 | -1.085 [-2.088, -0.258] | 0.0625 | -4.714 [-5.840, -3.892] | 0.111 | 1.100 |
+| Mlong − MS | 6 / 6 | 0.0 | -0.056 [-0.689, 0.569] | 1.0000 | -1.700 [-2.043, -1.356] | 0.066 | 0.155 |
+
+Across those pairs the largest measured initial differences were 4.714 m in horizontal position, 7.527 m in clearance, 0.443 m/s in velocity and 0.028° in orientation. No correction was applied.
+
+Exhausted slots were 26121432/D, 26121432/Along.
+
+In the preflight prediction audit there were 7,774 overlapping full 6.4 s windows from recorded commands. Averaging the per-seed errors for three checkpoints gives velocity error (m/s) of baseD 3.210, MS 0.902, Dfixed 0.381, Dexpanded 0.412. These are conditioned forecasts.
+
+For simulations starting at the observed resets, mean absolute differences between predicted and measured first-touch miss (m) were expanded 1.158, fixed 1.295, native 7.455, r12 1.284, r18 1.437. The closed-loop predictions and real pilot use distinct dynamics. No predictive metrics change the score or action. See local `statistics.json`, `independent.json`, `paired-evidence.json`, the per-attempt traces and `settling/` for the detailed checks.
+
+All-arm comparison on complete requested starts only. The actors below share 5 requests. Actual resets vary within the original tolerance.
+
+| Policy | Safe | Hits | Mean error when safe (m) | Mean fuel when safe (kg) |
+| --- | ---: | ---: | ---: | ---: |
+| Along | 5/5 | 5/5 | 0.9469 | 76.8762 |
+| D | 5/5 | 0/5 | 9.9062 | 80.0935 |
+| D9 | 5/5 | 5/5 | 2.0321 | 81.5901 |
+| Dlong | 5/5 | 5/5 | 1.7573 | 80.2162 |
+| MS | 5/5 | 5/5 | 2.0133 | 72.5406 |
+| Mlong | 5/5 | 5/5 | 1.8658 | 70.8641 |
+
+## 2026-12-14 — Descent loss and touchdown margin study
+
+Three binary changes were crossed at fixed training budget. Each run reused the Affine initial actor for that seed, the same 15,360 training draws and the same six frozen D models as Squared. The 24 runs used 92,415,249 imagined transitions and 5,412 summed training seconds on CPU. All training trajectories reached a predicted approach. They were not scored as stable landings.
+
+- Fraction estimates what fraction of the final 0.1 s remains from the last airborne height and downward speed. It interpolates final position and process cost only during training. The actor and the dynamics endpoints are unchanged.
+- Shear penalizes horizontal kinetic energy at approach.
+- CV gives a 25% weight to the empirical mean cost of the worst 20% of initial states in each batch, with the remaining 75% on the full mean. Each batch uses one fitted model. Risk is over starts within a model.
+- Step is the previous Squared control. Its actor tensors matched at all 36 exported checkpoints across seeds. The gradient and objective also matched on a separate 36-trajectory numerical check. FCV, FShear, SCV and All indicate combinations.
+
+The table uses final update 240. Minimum safety includes all 13 environments and three seeds. Nominal target hit rate uses R12 and R18. The next five columns summarize the ten resampled maps. Conditional statistics use safe episodes. Each environment has the same 100 starts. No result below is a game flight.
+
+| Arm | Minimum safe /100 | Nominal hits (%) | Resampled hits (%) | Minimum hits /100 | Error (m) | Tail (m) | Fuel (kg) | Speed (m/s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Step | 100 | 99.83 | 99.47 | 98 | 1.714 | 3.737 | 61.88 | 1.192 |
+| Fraction | 99 | 99.67 | 99.47 | 97 | 1.725 | 3.707 | 60.58 | 1.234 |
+| Shear | 99 | 99.83 | 99.43 | 98 | 1.738 | 3.837 | 61.75 | 1.173 |
+| CV | 100 | 100.00 | 99.83 | 98 | 1.622 | 3.519 | 64.89 | 1.095 |
+| FCV | 100 | 100.00 | 99.77 | 99 | 1.633 | 3.557 | 63.96 | 1.114 |
+| FShear | 100 | 100.00 | 99.33 | 98 | 1.730 | 3.769 | 60.84 | 1.200 |
+| SCV | 100 | 99.83 | 99.60 | 97 | 1.662 | 3.610 | 65.08 | 1.068 |
+| All | 100 | 100.00 | 99.60 | 98 | 1.690 | 3.714 | 64.51 | 1.077 |
+
+Averaging the four matched differences for each factor, CV reduced error by 0.075 m and speed by 0.111 m/s at a cost of 3.35 kg. Fraction saved 0.93 kg on average and increased error by 0.011 m. Shear increased error by 0.031 m. These small changes have no independent uncertainty guarantee. The worst resampled hit count prioritized by the next pilot's screening order favors FCV. The original simulator hit rate of FCV was only 7%. The source-domain problem persists.
+
+The local runner `impact_study.py` used `plan`, `train SEED`, `eval`, `sensitivity SEED` and `score`. The protocol SHA-256 was `56dffb3718d9cac348ae30698d1cf623e2920c536b47adc639a6dd18e6bf8615`. The subsequent selection criteria were locked before the final tables at `efficiency/selection.json`. The fixed and expanded public fit commands in the [guide](apollo-d-transfer.md) also reproduced all response weights and all reported development metrics for all three seeds. The expanded command admits only the six identification clips and excludes the two held-out sequences.
+
+## 2026-12-14 — Physical follow-through and replay of development flights
+
+An offline event replay of all 16 first-round development flights matched first contact, contact count, step-level status, stability time, damage flags and propellant usage from raw telemetry. There were 4,100 fully sampled 20 ms intervals after first contact. The task uses distance at first contact. As a separate physical check, we also measured the final position after stable contact. This diagnostic was added after the first panel and is retained for subsequent panels.
+
+| Actor | Within 5 m on first contact | Within 5 m after settling | Mean final radius (m) | Max displacement after contact (m) | Flights with recontact | Mean fuel after contact (kg) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MSanchor | 4/4 | 4/4 | 1.735 | 0.389 | 0 | 2.613 |
+| D9 | 4/4 | 4/4 | 1.126 | 0.330 | 1 | 3.176 |
+| Dmix | 4/4 | 4/4 | 3.300 | 0.469 | 1 | 2.753 |
+| DmixRaw | 3/4 | 1/4 | 5.199 | 0.483 | 1 | 2.771 |
+
+Two DmixRaw flights increased from 4.955 and 4.947 m at first contact to 5.087 and 5.132 m after settling. These episodes remain first-contact hits. The two additional measurements expose limited margin. Recontact indicates the sensor contact condition became false and later true. It does not identify the cause.
+
+On the same 16 flights the 6.4 s open-loop evaluation had 3,745 overlapping origins for each model. Using the recorded future commands, velocity-vector error averaged 3.351 m/s for source D, 0.993 for the P1 model, 0.828 for the MSanchor model, 1.364 for D9, 1.113 for Dmix, 0.307 for the fixed nonlinear response and 0.313 for the expanded nonlinear response. Mean thrust-axis errors were 53.28°, 17.54°, 13.85°, 18.72°, 15.48°, 3.93° and 4.03° respectively. All three seeds were averaged. These are retrospective checks. Better prediction need not yield a better policy.
+
+Local commands were `settling.py linear`, `external_validity.py linear` and `audit_progressive.py run linear` in the archived research environment. The next panel's prediction check was locked before any of its flights. Its protocol is `reports/transfer-20261214/predictive/horizon/protocol.json` with SHA-256 `f39185b7843321163f1549a4030de1b9c4f2ce42afeaf197feaafa10a171ca5a`.
+
+## 2026-12-14 — KSP development flights with first-round responses
+
+Four new requested starts (26121421–26121424) crossed four seed-33 update-40 actors in a balanced Williams order. The local plan `reports/transfer-20261214/flights/linear/plan.json` had SHA-256 `4a396547546628974d0ebdd79c30eb353a1e231519186a40afd90dd80dd5234f`. All 16 physical flights landed safely. DmixRaw at request 26121422 had a 5.474 m miss and stayed in the analysis. The table gives unadjusted means over the four physical outcomes per actor.
+
+| Actor | Safe within 5 m | Error (m) | Touchdown speed (m/s) | Horizontal speed (m/s) | Tilt (deg) | Main (kg) | RCS (kg) | Total (kg) | Return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| MSanchor | 4/4 | 1.667 | 0.884 | 0.325 | 0.927 | 68.404 | 2.676 | 71.080 | 87.107 |
+| D9 | 4/4 | 1.182 | 0.750 | 0.229 | 0.665 | 76.227 | 3.046 | 79.273 | 85.924 |
+| Dmix | 4/4 | 3.077 | 0.806 | 0.305 | 0.790 | 74.979 | 2.569 | 77.549 | 86.362 |
+| DmixRaw | 3/4 | 4.990 | 0.824 | 0.374 | 0.798 | 75.410 | 2.533 | 77.943 | 85.992 |
+
+D9 reduced miss on three of the four pairs versus MSanchor. Its mean difference was −0.485 m, with +8.193 kg fuel and −1.183 return. The exact two-sided paired sign test on miss gave p = 0.625. These are exploratory comparisons with four independent requests. Comparing by request leaves residual reset variation. Maximum differences over pairs of observed starts were 1.605 m in position and 0.317 m/s in velocity.
+
+Two additional attempts were interrupted at a held-physics boundary, one by an unexpected 0.12 s and one by 0.04 s. Both were retried under the locked protocol. The client verified restoration of the nominal paused base on all 18 attempts. The flight log and the [portable offline audit](apollo-d-transfer.md) agreed on all 5,589 physical actions, with zero maximum discrepancy and 27,908 physical ticks. These observations cannot identify the server timeout setting. The local audit commands were `game.py --audit linear`, `game_stats.py linear --final` and `double_check.py linear --final` using the archived working tree.
+
+### Prediction check on these flights
+
+Each actor was simulated from the observed first state of each flight. The mean absolute difference between predicted and measured miss was 5.914 m for the original simulator, 0.670 and 0.690 m for R12 and R18, and 0.654 and 0.743 m for the fixed and expanded D models. Within each request the predicted relative ordering by error agreed on 1, 21, 22, 21 and 22 of 24 comparisons respectively. These comparisons share requests and controllers. The outcome check is retrospective. The D models predict pre-contact motion only. No estimates were added to or subtracted from flight outcomes.
+
+## 2026-12-14 — Offline reproduction and cross-environment gradients
+
+The [reproduction guide](apollo-d-transfer.md) gives the package commands, input requirements and run order. The local working tree is based on `00ec635b5d95aeb16dc19fce5880a6ab6ef26461` with additional uncommitted changes. The preflight audit `python reports/transfer-20261214/provenance.py pre-horizon` recorded the file digests of 135 source or configuration files and verified 249 sealed input files from 18 protocol manifests. Its SHA-256 was `b2b24977f2984a73c76472b86f72a82b5818a1e7964f2a70c72eb6c4985bc42e`. The audited environment used Python 3.14.4, NumPy 2.5.4 and PyTorch 2.15.0 on macOS arm64 CPU. The new offline runs used zero GPU hours. Training seeds were 31, 32 and 33, sharing one D pretraining run.
+
+The fixed-data command reproduced every stored response tensor and open-loop development metric for the three context fits. For seed 33, rerunning the separate actor command reproduced all 12 export points for each of Base, Affine, Archive and Squared. The maximum absolute parameter difference across these 48 comparisons was zero. The corresponding totals of imagined transitions were 2,276,451, 2,174,171, 1,970,666 and 3,787,379. These runs reused archived starting actors and frozen dynamics. They verify the implementation conditional on those files.
+
+Across the initial pool and the extension, summed training times were 1,978 and 4,099 seconds, respectively, for the 24 runs in each pool. These are sums of elapsed time for concurrent jobs. They exclude evaluation, replication and historical pretraining. The commands and hashes for the independent reruns are recorded in `reports/transfer-20261214/published/`. Generated outputs and original flight records remain local.
+
+### Compatibility diagnostic
+
+The local commands `python reports/transfer-20261214/alignment.py design` and `python reports/transfer-20261214/alignment.py run` compared a frozen source D checkpoint with the same checkpoint plus a fitted response. Both supplied gradients of the same squared-distance descent loss for each actor. Each seed-specific actor saw the same 192 new training starts in six groups of 32 with the same paired models. The 18 comparisons per method combine model choice and actor seed on shared starts. The ratio is the median of the per-batch source gradient norm divided by the adapted norm. Distances use predicted contact only.
+
+| Initial actor | Opposing gradients | Median cosine | Median norm ratio | Mean source miss (m) | Mean adapted miss (m) | Mean distance between predictions (m) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| D | 11/18 | −0.287 | 0.06 | 1.30 | 9.14 | 9.25 |
+| MSanchor | 14/18 | −0.864 | 2.68 | 5.98 | 3.82 | 8.49 |
+| Affine | 2/18 | 0.538 | 18.08 | 8.85 | 1.77 | 8.73 |
+| Squared | 11/18 | −0.081 | 18.00 | 6.57 | 1.42 | 6.64 |
+
+The two models can disagree strongly even with identical state and actor. These local gradients do not establish that a particular optimizer will perform better in KSP. No measured or predicted displacement was used to offset an observation or real landing.
+
+## 2026-12-14 — Accuracy and fuel study after D adaptation
+
+Each arm continued for 240 additional Adam updates, 64 fresh training resets per update. All runs used the same 15,360 starts, the same cyclic order of six frozen D fits within each seed and the same learning-rate schedule. The initial checkpoint came from the preceding 120-update study. Each rollout ended at predicted first contact or the rule or horizon limit. Across all 24 runs, 84,993,821 imagined transitions reached a predicted contact on every training start. At some training iterations the last airborne state exceeded a safety limit. Predicted arrival alone counts for no safety credit.
+
+The first four rows form a factorial comparison from the same Affine initialization. The distance terms are smooth absolute distance and one quarter of squared distance in metres. In alternating runs, one pass through all six models uses full gradients and the next pass truncates gradients at every 64 steps. All inference exports retain the original actor architecture.
+
+Each column below refers to update 240. The minimum safe count is over the source simulator and the nominal R12 and R18 diagnostic environments with three seeds on 100 common validation starts. Hits, miss, speed, fuel and return average only the two nominal fitted environments across seeds. Miss, speed and fuel are conditional on safe landings, which can hide large failures. Return and safe hits include all attempts. The source simulator hit rate is separate.
+
+| Run | Parent | Distance | Gradient | Min safe /100 | Hits (%) | Miss (m) | Speed (m/s) | Fuel (kg) | Return | Source hits (%) |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Squared | Affine | Squared | Full | 100 | 99.83 | 1.654 | 1.191 | 61.92 | 88.53 | 12.67 |
+| Mean | Affine | Smooth | Full | 99 | 98.83 | 1.699 | 1.214 | 61.03 | 88.61 | 11.67 |
+| Both | Affine | Squared | Alternating | 98 | 96.00 | 2.283 | 1.383 | 57.25 | 88.38 | 22.33 |
+| Blend | Affine | Smooth | Alternating | 98 | 92.33 | 2.428 | 1.415 | 56.29 | 87.80 | 23.33 |
+| InitD | Base | Squared | Alternating | 99 | 95.33 | 2.316 | 1.303 | 59.17 | 88.76 | 19.00 |
+| ReuseFull | Archive | Squared | Full | 98 | 99.17 | 1.673 | 1.342 | 58.13 | 87.64 | 24.00 |
+| Reuse | Archive | Squared | Alternating | 92 | 91.83 | 2.313 | 1.501 | 54.39 | 82.09 | 34.67 |
+| Eco | Economy | Squared | Alternating | 32 | 71.17 | 2.422 | 1.720 | 49.81 | 37.05 | 33.67 |
+
+### Sensitivity to the fitted actuator map
+
+Five additional fits per calibration set used stratified resampling of flights. Each checkpoint faced the same 100 development starts under those ten fitted maps. These related simulations cannot count as independent tests. The additional flight-candidate screen required all three seeds to land safely on all 100 starts in the original simulator, both nominal maps and all ten resampled maps. This screen is a local research decision. It changes no project acceptance criteria.
+
+Squared was the only final checkpoint family to clear this screen. Across resampled maps and seeds the average safe hit rate was 99.47%, with a minimum of 98/100, mean miss of 1.714 m and 61.88 kg of propellant. Its last airborne state exceeded a safety limit once in 46,080 training draws across all iterations and seeds. Eco exceeded a limit on 4,827 training draws. The final Eco checkpoint failed sharply even though its average propellant consumption among survivors was the lowest.
+
+The exploratory pooled rank also identified Squared at update 200. Its worst resampled hit count was 97/100 and mean fuel was 62.42 kg. ReuseFull at update 120 met the safety screen with a minimum of 97/100 hits and mean fuel of 61.82 kg. Its later degradation illustrates the risk of longer training. The primary budget result stays at 240.
+
+Local protocols and full development records reside in `reports/transfer-20261214/extended/` and `extended/sensitivity/`. These numbers are simulations. No game result is inferred from them.
+
+## 2026-12-14 — Apollo D policy development in learned dynamics
+
+This is exploratory work on transfer to the game. The action interface and landing criteria remain fixed. There is one actor at deployment with the original yaw-canonical input and no access to the dynamics, the sampled initial-state ID or the learning objective. Each method trains on its own predictions. Only real KSP transitions contribute to fitting the response parameters.
+
+### Short imagined rollouts
+
+Each of three archived MSanchor actor runs was reproduced at all twelve checkpoints through update 60. The actor tensors matched exactly. Matched D variants change the world model and initial policy while retaining the draw schedule. D9 uses a first-round affine correction. Dmix uses a coupled response. DmixRaw removes the extra training terms for horizontal distance and first touchdown. Each actor receives 128 sampled origins per update and rolls forward up to 64 steps. The game pilot uses update 40. A separate tracking experiment follows the trajectory of a frozen source actor in the D model for 30 updates to obtain the initialization used below.
+
+### Full descent and credit assignment
+
+The following development comparison uses the same 7,680 training starts and 120 Adam updates of 64 trajectories per run. A learned D model advances every trajectory until predicted ground contact, a rule abort or a 480-step limit. The loss combines current process costs, a continuous terminal distance cost, approach speed, tilt and spin penalties and deviation from the frozen initial actor. Gradients through discrete contact decisions are omitted. There are 50,397,498 imagined transitions across the 24 runs. All training trajectories reached predicted contact. This does not assess survival for five seconds after contact.
+
+Two additional diagnostic environments fit a time-invariant command-to-response map on the fixed 12 flights (R12) or those plus six short single-axis sequences (R18). Both use the simulator RK4 integration, contact and reward logic with the fitted response. They share data with the D response fits. They support development comparisons but cannot replace game evaluation. Entries below average the two mappings and three adaptation seeds on the same 100 validation starts at the final checkpoint. All 24 checkpoints landed safely on every one of these starts in the two fitted environments and in the original simulator. Error, touchdown speed and total fuel include all safe landings. Tail error averages the ten largest safe errors per run. The last column shows the separate original simulator result.
+
+| Run | Initial policy | Training dynamics | Safe within 5 m (%) | Error (m) | Tail (m) | Speed (m/s) | Fuel (kg) | Return | Original hits (%) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Local | Tracking | Fixed, cut every 64 steps | 86.67 | 2.876 | 6.503 | 0.898 | 67.49 | 87.50 | 4.00 |
+| Full | Tracking | Fixed, full | 95.50 | 2.144 | 5.069 | 0.751 | 74.44 | 86.77 | 0.33 |
+| Pulse | Tracking | Expanded, full | 96.17 | 2.059 | 4.941 | 0.725 | 75.39 | 86.64 | 0.00 |
+| Varied | Tracking | Six D fits, full | 96.33 | 2.035 | 4.910 | 0.730 | 75.28 | 86.67 | 0.00 |
+| Base | D | Fixed, full | 96.67 | 2.138 | 4.849 | 0.730 | 76.45 | 86.56 | 0.00 |
+| Affine | D9 | Six D fits, full | 97.67 | 1.926 | 4.391 | 0.774 | 74.31 | 86.91 | 0.00 |
+| Archive | MSanchor | Six D fits, full | 97.67 | 1.999 | 4.672 | 0.883 | 69.61 | 87.48 | 0.33 |
+| Economy | P1 | Six D fits, full | 94.00 | 2.301 | 5.326 | 1.073 | 63.49 | 88.15 | 5.67 |
+
+Only Local versus Full isolates the gradient horizon, with identical starting weights, environment sequence and draws. The longer gradient path improved accuracy in both fitted environments at the cost of fuel. The low hit rate in the original simulator is a persistent loss of source-domain accuracy. It prevents any claim that these actors transfer equally well to both domains. The new actor runs have different training histories from P1 and MSanchor.
+
+### Retrospective closed-loop prediction
+
+On the 10 completed seed-33 MSanchor and P1 flights, each archived actor was rolled out from its recorded first observation without using any later measured states or actions. The mean absolute difference between predicted and measured first-contact distance was 6.506 m in the original simulator, 0.514 and 0.527 m for R12 and R18, and 0.409 and 0.350 m for the fixed and expanded D models. Predicted pair order agreed on 4, 4, 4, 5 and 4 of the five starts respectively. This small historical check uses known outcomes and supports no prospective ranking claim.
+
+The local records are under `reports/transfer-20261214/` in `branch/`, `descent/development/`, `physical/` and `validity/`. Outputs, saves, training data and checkpoints are excluded from Git.
+
+## 2026-12-14 — Apollo D transfer dynamics
+
+The D network predicts body-frame velocity and angular-rate increments. The offline response model learns how the current and two preceding commands change these increments. Its context features are body velocity, angular velocity and the direction of gravity. The first-touch metric, future observations, target coordinates and reset identifiers do not enter the correction. The environment and deployed actor retain their original interfaces.
+
+### Data and protocol
+
+The original fixed-save 12 KSP episodes contain 3,818 transitions. Fitting uses the 3,177 regular airborne intervals before first contact. For this exploratory analysis, the old fixed collections tagged `validation` serve as training and the 15 historical nominal runtime flights tagged `test` serve as development. The latter contain 4,410 airborne intervals and 3,465 eligible 64-step origins per model. Both archives have prior research exposure. Results here cannot serve as a new blind RQ2 comparison.
+
+Eight short KSP input sequences ended in flight. The six single-axis sequences supply 378 additional transitions for the expanded fit only. Two mixed sequences supply 128 diagnostic transitions. The client verified all 2,530 physics ticks, the applied commands and a restored paused Apollo base after each sequence. On this amplitude grid the first nonzero measured RCS consumption occurred at 0.07 for pitch and yaw and at 0.10 for roll, both at zero and 0.14 throttle. Smaller pitch commands still affected angular response under thrust. These measurements inform the nonlinear model family, including the choice to study it on the original 12 flights. They do not establish the game's internal control algorithm or an exact threshold. No onset function is applied to flight policy outputs.
+
+### Open-loop prediction
+
+All comparisons replay recorded actions from observed origins. Means average eligible origins within each checkpoint, then the three training seeds (31–33), which share a D pretraining run. Windows overlap. Selection minimizes the mean ratio to unadapted D across velocity-vector error, thrust-axis angle and angular-rate error at 1, 8, 15, 32 and 64 steps. Each second-round option starts with ridge regression and receives 400 Adam updates with 128 sampled origins, using losses at 1, 8, 16 and 32 steps. The initial and refined versions were eligible. Both data scopes selected the refined context model.
+
+| Dynamics | Fit data | Velocity at 6.4 s (m/s) | Thrust axis (deg) | Rate (rad/s) |
+| --- | --- | ---: | ---: | ---: |
+| Frozen D | Source only | 3.322 | 52.20 | 0.3031 |
+| First-round cross-axis response | Fixed | 1.325 | 17.56 | 0.0922 |
+| Linear with engine interactions | Fixed | 1.207 | 16.26 | 0.0770 |
+| Separate nonlinear axes | Fixed | 0.411 | 5.61 | 0.0279 |
+| Fixed mixed projections | Fixed | 0.387 | 5.30 | 0.0263 |
+| Learned projections | Fixed | 0.376 | 5.13 | 0.0254 |
+| Learned projections and context | Fixed | 0.310 | 3.84 | 0.0174 |
+| Learned projections and context | Expanded | 0.315 | 3.97 | 0.0180 |
+
+At 10 s the fixed model still had 0.997 m/s velocity error and 2.82 m horizontal position error on development. After selection, the separate retrospective 10-flight expanded panel gave 6.4 s velocity errors of 3.230, 0.390 and 0.378 m/s for frozen D, fixed and expanded context, respectively. The corresponding thrust-axis errors were 49.89°, 4.69° and 4.66°. On the two mixed input sequences the fixed and expanded errors were 0.904 and 0.525 m/s and 12.08° and 7.37°. Each sequence contributed one 64-step window. This observation alone cannot establish an advantage for closed-loop landing.
+
+A distinct diagnostic RK4 simulator estimates command response by grouped ridge regression on recorded motions and nonnegative RCS consumption. With its fitted correction disabled, the batch code exactly matched the earlier zero-offset batch implementation on five policies × 100 validation starts. Against 25 single-policy rollouts in `LanderEnv`, the largest absolute endpoint discrepancy across the checked quantities was below 0.000002. The fitted diagnostic simulator shares calibration data with the learning experiments and cannot stand in for KSP.
+
+Local evidence is in `reports/transfer-20261214/`. The principal records are `response/selection.json`, `pulses/audit.json`, `nonlinear/protocol.json` (SHA-256 prefix `a87e1f9e`), `nonlinear/selection.json`, `retrospective/summary.json` and `physical/parity/`. [The offline fitting script](../agent/scripts/fit_apollo_actuator.py) takes a tagged D training checkpoint plus ordered local training and development directories. These data and checkpoints remain outside version control.
+
+## 2026-12-14 — Apollo A and D policy retraining
+
+### Simulator policy results
+
+These A and D labels refer to the [neural dynamics variants](#2026-12-14--apollo-neural-dynamics-with-body-frame-features-and-attitude-integration). Both use S3 pretraining and imagination. The separate RQ2 factorial experiment has its own labels.
+
+Both families started from the development-selected update 15,000 of the corresponding seed-31 model. Each trained new actors and critics for seeds 31, 32 and 33 using [the original 2 points/m recipe](../agent/configs/s3_apollo_2_per_m.json) with one CPU thread per job. All six completed 6,000 cloning updates from 300 scripted episodes in the same 400-episode prefill, then 24 rounds with 144 new simulator episodes per policy, 960 world model updates, 720 actor updates and 1,440 critic steps. Imagination used 64 steps. Initial and cloned actor tensors matched exactly within each seed. Online checkpoints were tagged by architecture and verified against their initial weights. Geometry-only channels in D stayed unchanged. No KSP samples or output corrections entered training.
+
+The [standard validation priorities](../agent/src/mun_agent/nominal.py) selected seed 33, round 16 independently for A and D. The A actor and its clone matched the prior S3 candidate and clone tensor for tensor. Each selected family passed the [original S3 gates](../agent/src/mun_agent/nominal_report.py) on both splits and the separate fixed-test safety and precision targets. Raw returns use the simulator reward. The 300 additional starts (test seed 1214147) were frozen before selection and used only for evaluation.
+
+| Panel | Policy | Safe | Safe within 5 m | First-touch error (m) | Total fuel (kg) | Touchdown speed (m/s) | Mean raw return |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Validation | A | 100 | 100 | 1.441 | 71.84 | 0.826 | 87.579 |
+| Validation | D | 100 | 100 | 1.268 | 78.15 | 0.724 | 86.949 |
+| Validation | Clone | 100 | 98 | 1.476 | 80.61 | 0.607 | 86.463 |
+| Fixed test | A | 100 | 100 | 1.470 | 71.92 | 0.822 | 87.647 |
+| Fixed test | D | 100 | 100 | 1.291 | 78.20 | 0.721 | 87.034 |
+| Fixed test | Clone | 100 | 100 | 1.525 | 80.68 | 0.605 | 86.537 |
+| Additional | A | 300 | 300 | 1.427 | 71.81 | 0.823 | 87.695 |
+| Additional | D | 300 | 300 | 1.236 | 78.11 | 0.722 | 87.069 |
+| Additional | Clone | 300 | 297 | 1.526 | 80.58 | 0.606 | 86.578 |
+
+On the 300 new starts, D was closer on 166, reduced maximum error from 4.80 to 3.35 m and used more fuel on all 300. D minus A averaged −0.191 m (paired 95% interval −0.280 to −0.103), +6.30 kg (+6.24 to +6.36) and −0.626 return (−0.637 to −0.615). These intervals use 10,000 paired resamples of starts and condition on the two selected policies. D flew for 34.27 s versus 31.64 s and used 6.33 kg more main-engine fuel and 0.03 kg less RCS fuel on average.
+
+The validation-best rounds by seed were A 12/12/16 and D 10/4/16. Across the fixed test, each had 100/99/100 safe hits by seed and 100 safe landings for every seed. D reduced mean error and increased fuel at each seed. Variation across independently pretrained world models remains unmeasured.
+
+Local records are in `reports/review-20261214/neural/actor_study/`. The training plan starts with SHA-256 `4954ac12f75f`, the fresh start manifest digest with `8eaea29d619f`, and the exported actors with `0d399dfdb329` (A) and `762c0bf89753` (D). The local scripts `fit_actor.py`, `audit_models.py`, `score_actor.py` and `compare.py` produce the six runs, weight checks, frozen evaluations and paired summary. The artifacts are excluded from Git.
+
+### A and D timing checks and attempted KSP evaluation
+
+The simulator's existing one-physics-tick throttle delay (20 ms, initial throttle zero, immediate RCS) retained 100/100 safe hits for each actor on the same fixed test. Mean errors were 1.470 m for A and 1.291 m for D. Fuel use was 71.95 and 78.23 kg, with returns of 87.646 and 87.032. This diagnostic only changes throttle timing.
+
+In KSP the locked plan alternated D and A across five new requested starts (26121410–26121414). No complete outcome or pair was obtained. On the first D slot, six attempts with the standard transport ended in timing errors. A separate diagnostic attempted to renew the hold by repeating `HoldTick` and retained the same time checks. The old client discarded those replies. Inspection of the local kRPC 0.7.0 implementation showed that it rejects a second hold by the same client. The remote timeout setting was not read. Three attempts there also ended in timing errors. The two recorder indexes contain seven expired tick holds and two zero-duration physics ticks in aggregate. A never entered control.
+
+One interrupted D attempt reported two grounded legs with horizontal distance 10.16 m at the last recorded sample. Another remained airborne at 0.73 m clearance and 9.70 m horizontal distance. Neither establishes the first-touch score or stable five-second outcome. All nine interruptions remain outside landing rates. No KSP success rate can be estimated from this run. After each series the runner restored the registered Apollo save and verified Flight, paused, Mun, 46 parts, 4,858.5 kg, nominal gravity and full thrust limit. The SSH tunnel was closed after the second restoration. Local records are under `actor_study/flights/` and `actor_study/held_flights/`.
+
+### Fixed-step client diagnostics on the first D request
+
+The December 12–13 [paired pilot](#ksp-pilot-on-five-new-requested-starts) logged three expired holds (80, 80, 120 ms of unwanted game time) and two zero-duration ticks alongside its 15 completed flights. Its interruption log and the original nine D interruptions above used the earlier client. Replaying the nine D timestamp sequences offline with the fixed-step checks caught the first discontinuity in each. In two cases a 360 or 260 ms jump preceded the zero-duration tick.
+
+On December 14, 120 paused read-only batches returned the same UT (median wall time 311 ms, 95th percentile 412 ms, maximum 490 ms). Separate short probes found that pausing between groups could let one additional 20 ms tick through. The diagnostic controller did not use that workaround.
+
+Three new diagnostic attempts used the same frozen D actor (`762c0bf89753`) and requested seed 26121410. Each used the unmodified control outputs. These were successive client builds and tunnel sessions, outside the locked A/D comparison. No server settings changed.
+
+| Run | SSH client configuration | Last decision | Verified ticks | Result | Longest exchange | Client gap before that exchange |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| strict1 | Original settings | 47 | 230 | Boundary advanced 140 ms | 1,309 ms | 3.23 ms |
+| strict2 | Compression requested | 23 | 110 | Boundary advanced 100 ms | 1,163 ms | 3.70 ms |
+| strict3 | Low-delay IP QoS requested, compression off | 356 | 1,779 | Safe landing outside target | 1,034 ms | 2.71 ms |
+
+Exchange times include client encoding, transit, game-side work and reply handling. The first two attempts failed the boundary check in the batch with the longest exchange. Because the UT read occurs at the start of that batch, its full duration does not measure how long the hold had expired. Even the completed flight had an exchange over one second. This evidence cannot isolate network delay from game scheduling or attribute the completion to the SSH option.
+
+The [diagnostic client](ksp-env.md#fixed-step-apollo-timing-diagnostic) verified all 497 boundaries on strict3. Decisions 1–355 contained five 20 ms ticks each. The last ended on tick four at the five-second continuous stability criterion. Median and 95th percentile batch times were 326 and 438 ms. The maximum time between consecutive exchanges was 4.13 ms. The reset was within the initial envelope. All 356 actions matched offline inference exactly. First-touch error was **10.066 m** (outside 5 m), speed 1.009 m/s, tilt 0.988°, total propellant 80.519 kg. There was no damage. This is one physical outcome with no matched A flight. It does not establish reliability or relative policy quality.
+
+All three attempts restored the registered paused Apollo base on the Mun. The final check read 46 parts, 4,858.5 kg, nominal gravity and full thrust. The SSH tunnel was closed. Local records are in `reports/review-20261214/tick-sync-1537/` under `strict1`, `strict2` and `strict3`. The completed flight has replay SHA-256 prefix `24181f62c6ee` and batched-client prefix `46cb8668268f`. The earlier comparison plan retains its original inputs.
+
+Offline checks passed on Python 3.14. The adapter suite passed 184 tests with three live tests skipped, including 28 new timing and runner checks among the passes. The simulator passed 66 tests with two Gymnasium observation-bound warnings. The agent passed 204 with one skip.
+
+### Fixed-step A and D paired follow-up
+
+The fixed-step rerun retained the original five requests, D/A then A/D alternating order, actor hashes, raw outputs, limits and scoring. It used a new manifest as the client had changed. The earlier single diagnostic at 26121410 is separate. The new manifest allows six attempts per slot, retries only incomplete infrastructure attempts and retains every physical outcome. After nine consecutive clock errors the runner switched to a fresh SSH tunnel with the same options per attempt, starting at request 26121411 D. This does not isolate the effect of reopening the tunnel.
+
+The rerun recorded nine physical outcomes and 17 timing interruptions in 26 attempts. All 26 attempts restored the paused nominal base. The nine completed runs have 2,918 actions, 14,574 verified physics ticks, zero mismatch with frozen actor inference, nine safe landings and zero hits within 5 m. A exhausted all six attempts at 26121410. D landed safely on that start at 10.076 m, using 80.795 kg. That outcome is retained outside the paired means below.
+
+| Request | A error (m) | D error (m) | D minus A fuel (kg) | Reset separation (m) |
+| --- | ---: | ---: | ---: | ---: |
+| 26121411 | 10.204 | 10.788 | +6.049 | 0.150 |
+| 26121412 | 11.080 | 12.208 | +5.800 | 0.230 |
+| 26121413 | 10.176 | 10.866 | +6.926 | 0.752 |
+| 26121414 | 8.149 | 9.145 | +5.038 | 0.007 |
+
+Across these four matched requests A and D averaged 9.902 and 10.752 m of miss, 71.018 and 76.971 kg total fuel, 1.007 and 0.949 m/s at touch and 84.223 and 83.169 raw return. A was closer and used less fuel in each pair. This small pilot cannot establish a population ranking. The paired requests have different observed resets. Mean 3D and horizontal separations were 0.285 and 0.009 m.
+
+**Closed-loop comparison.** At each observed reset in the four pairs, running both policies from the same simulator state yielded a mean D minus A miss of −0.232 m. Evaluating each policy at its own recorded start changed this to −0.217 m, or −0.216 m with one physics tick of throttle delay. In the game the difference was +0.850 m. These two simulator sensitivities alone do not explain the change of sign.
+
+**Open-loop comparison.** The nine KSP horizontal misses projected onto the body Y axis at first contact ranged from −11.925 to −7.475 m. Starting from each recorded state and replaying the recorded actions in the simulator yielded a mean horizontal separation of 17.139 m from KSP after 10 s. With one tick of throttle delay the separation was 17.127 m. In a separate diagnostic, replacing only the rotation state (attitude and angular velocity) from telemetry at each control boundary reduced it to 0.276 m. This intervention is offline only. It localizes divergence to rotation and its coupling to translation, without identifying a specific physical parameter or demonstrating better landings.
+
+Local evidence under `reports/review-20261214/` includes `paired-1609/ad/` (design digest prefix `9f3a597b452d`, attempts and tables), `matched-followup/` (same-reset closed-loop runs) and `action-replay-followup/finalad/` (open-loop action replay). The original and diagnostic results are outside the rerun denominators.
+
+### Separate reverse-order repeat on 26121410
+
+After the main A/D panel finished, a separate protocol (`3fe82b40692d`) specified one reverse-order attempt per arm for requests missing a physical member because of timing errors. The rule was locked before either repeat, with no retries. The only such request was 26121410. A and D both landed safely outside 5 m at 8.982 and 9.929 m, using 75.030 and 80.528 kg. The single repeat supports the direction of the four paired results. Neither observation replaces a primary result. Both attempts restored the paused base. Records are in `paired-1609/supplement/ad/`.
+
+### Earlier seed-33 transfer pilot
+
+The separate P1 versus MSanchor run resumed after kRPC became available. One P1 flight at request 26121400 landed safely within 5 m (2.286 m and 68.59 kg). An MSanchor attempt hit a physics tick timeout. The user stopped the retry before any complete record was saved. Its outcome is unknown. That pilot remains paused with no complete pair. Its data are kept separate from the A versus D comparison.
+
+### Fixed-step seed-33 P1 and MSanchor follow-up
+
+The repeat used the same five requested starts from 26121400 to 26121404 with the same two frozen policy exports (`3bb24e6eb4e0` and `cebc8e8a8a63`). All ten slots started fresh under the fixed-step client. The earlier P1 result and interruption records were not pooled. Alternating order, scoring and the infrastructure-only retry rule were retained. Both policies used KSP data for adaptation. This panel cannot isolate adaptation by comparison with simulator-only A/D on different starts.
+
+| Policy | Safe | Safe inside 5 m | Mean miss | Mean touchdown speed | Mean propellant | Mean raw return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| P1 | 5/5 | 5/5 | 2.673 m | 1.079 m/s | 65.993 kg | 85.976 |
+| MSanchor | 5/5 | 5/5 | 1.767 m | 0.866 m/s | 74.015 kg | 85.287 |
+
+MSanchor was closer on four of five requests, reducing mean miss by 0.906 m and mean speed by 0.213 m/s. P1 used less propellant every time, saving 8.022 kg on average, and had 0.688 higher mean raw return. The earlier seed-32 panel on different starts favored P1 for precision. Neither comparison separates the effect of training seed from the effect of the requests. Mean position and velocity discrepancies at reset were 0.206 m and 0.025 m/s.
+
+Twelve attempts included two timing interruptions. The ten completed attempts had 15,449 verified physics ticks and all 3,094 actions matched the frozen policies exactly. Each attempt restored the registered paused Apollo base and closed its own forwarding connection. Archives in `reports/review-20261214/paired-1609/ms/` include the new manifest (`7a78445902a5`), flight records, four-column action arrays and paired tables. The auxiliary open-loop comparison under `action-replay-followup/finalpanels/` includes both panels and keeps the old D diagnostic separate.
+
+## 2026-12-14 — Apollo neural dynamics with body-frame features and attitude integration
+
+Each arm trained from initialization for 22,500 updates on the original simulator training data with seed 31. Development score selected one checkpoint per arm from 30 shared checkpoints. Each selected model saw the same three new simulator panels (121431, 121432 and 121433, 50 episodes each). Errors pool eligible prediction windows. Each panel had to clear W1, W2, W4 and W5 separately. The previous holdout is excluded from these numbers.
+
+| Arm | Selected update | Velocity at 15 / 32 steps (m/s) | Position at 15 steps (m) | Tilt at 15 steps | Events | Returns within tolerance | Panels passing all four |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A · Original S1 | 15,000 | 0.48640 / 0.97064 | 0.36184 | 1.260° | 147/150 | 143/150 | 0/3 |
+| B · Body-frame inputs and increments | 10,500 | 0.04463 / 0.09769 | 0.03121 | 0.177° | 147/150 | 145/150 | 3/3 |
+| C · Integrate angular rates for attitude | 22,500 | 0.39338 / 0.77979 | 0.28854 | 0.372° | 149/150 | 141/150 | 0/3 |
+| D · Both changes | 15,000 | 0.02995 / 0.06829 | 0.02366 | 0.142° | 148/150 | 146/150 | 3/3 |
+
+A and C failed W1 on all three panels. The 15-step velocity errors for D were 0.02415, 0.03180 and 0.03387 m/s against the unchanged 0.20 m/s limit. D learns velocity and angular-rate increments and integrates attitude using the midpoint rate. Its dynamics use body-frame velocity and local down while omitting horizontal position and absolute heading. The event and reward heads retain world-frame inputs. This single-seed result measures simulator predictions only. No actor was trained or flown with these four models.
+
+Local evidence lives under `reports/review-20261214/neural/study31/` in `plan.json`, `selection.json`, `panels/manifest.json` and `{A,B,C,D}/evaluation.json`. The plan hash starts with `765841b5e913` and the evaluation panel manifest hash starts with `76bb461ff84d`. The scripts and artifacts are local and excluded from Git. With the original data available, use `fit_abcd.py RUN_DIR prepare`, then one job per arm and `fit_abcd.py RUN_DIR select`. Run `evaluate.py --run-dir RUN_DIR --prepare` once and `evaluate.py --run-dir RUN_DIR --arm ARM` per selected model.
+
+### Random controls with frozen A and D
+
+The development-selected seed-31 A and D models at update 15,000 (SHA-256 prefixes `31917d24d6bb`, `5c3d6e6ec4d3`) were scored on 53,833 simulator transitions across 200 episodes. Panel 121424 was reused from the earlier stress test of a different model. Panel 121434 was generated after freezing the protocol. Both use independent uniform random controls on all four axes. Neither overlaps the training or development starts.
+
+| Panel | Model | 15-step velocity error (m/s) | Below 10 m (m/s) | Below 10 m tilt error | W4 events | W5 returns |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 121424 | A | 10.587 | 13.323 | 39.568° | 87/100 | 62/100 |
+| 121424 | D | 0.752 | 1.075 | 1.790° | 85/100 | 79/100 |
+| 121434 | A | 11.047 | 12.527 | 32.059° | 90/100 | 57/100 |
+| 121434 | D | 0.619 | 0.852 | 2.153° | 88/100 | 84/100 |
+
+Neither model passed W1, W2, W4 or W5 on either all-random panel. D cut pooled 15-step velocity error from 10.814 to 0.686 m/s and near-ground error from 12.951 to 0.971 m/s. Excluding terminal frames still left near-ground velocity errors of 0.796 and 0.749 m/s. D minus A differed by −2 percentage points on W4 (paired 95% interval −5.5 to +1.5) and +22 on W5 (+13 to +31), using 10,000 within-panel episode resamples with fixed weights.
+
+Starting each single-step prediction from the recorded state, D's height crossing identified the first contact step on all 115 crashes and gave no contact alarms on the 85 boundary exits. D's terminal classifier identified all boundary exits and 88/115 crashes, with 26 missed crashes and one 12-step early alarm. No safe episode occurred on either panel. Replacing the predicted next state with the recorded one at the classifier input failed to correct any of the 27 errors. All 37 D return misses exceeded 25 in the terminal reward component. The largest absolute process component error was 12.65. The original training split had seven random-control crashes and 108 hard-landing crashes. This identifies a coverage question, without establishing a cause or measuring flight success.
+
+Local scripts, protocol, manifests, episode table and audit are under `reports/review-20261214/random-followup/`. The unmodified scoring implementation is in [deterministic_report.py](../agent/src/mun_agent/deterministic_report.py).
+
+### Event classification with extra random training trajectories
+
+Starting from the same D checkpoint (`5c3d6e6ec4d3`), six isolated copies updated only the event classifier for 1,500 Adam steps of 1,024 samples. Seeds 31–33 used the same 768 original transitions per matched batch, with 256 additional samples from either the original replay or 100 fresh random training trajectories (121451). Training used frozen predicted successors, the original class weights and a cosine schedule from 0.0001. The final step was fixed. Four new 100-episode panels were generated after freezing the copies. None of the policies or flight weights changed.
+
+| Simulator panels | Event classifier | W4 events /200 | Crash hits | Safe hits | W5 returns /200 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Random 121461–62 | Original D | 181 | 100/119 | No samples | 170 |
+| Random | Original replay only | 177–180 | 96–99/119 | No samples | 168–170 |
+| Random | Extra random replay | 192–193 | 111–112/119 | No samples | 181–183 |
+| Mixed 121463–64 | Original D | 193 | 107/113 | 47/48 | 193 |
+| Mixed | Original replay only | 194 | 107/113 | 48/48 | 189 |
+| Mixed | Extra random replay | 196 | 109/113 | 48/48 | 192 |
+
+The ranges span three matched sampling seeds. Against the equal-update control, adding random replay increased random-panel event hits by 7.17 percentage points (paired 95% interval +3.33 to +11.33) and return hits by 6.17 points (+2.17 to +10.50). Resampling used 10,000 within-panel draws of episodes after averaging paired seed results. Training diversity and class balance both changed.
+
+Both mixed panels cleared all four gates with every copy and original D. Mixed return hits with extra random training fell one short of original D in aggregate. On random panels, event hits with the extra data were 99/100 and 93–94/100. The second falls below 95% and neither panel contains safe landings. All physical prediction metrics were unchanged across copies. Both random panels still failed W1 and W2. All extra-random copies passed W5 on all four panels. The local protocol (`4108642ef3c4`), frozen copies, 28 score files and audit live in `reports/review-20261214/event-followup/`.
+
+## 2026-12-14 — Apollo motion diagnosis and paired replay experiments
+
+These local experiments build on `00ec635`. They add no KSP flights or actor updates. All original S1 gates, released policies and task settings remain unchanged. The new models are research variants. [Current interpretation](status.md#research-findings-and-limits)
+
+### Source simulator motion
+
+The [diagnostic](../agent/scripts/diagnose_apollo_motion.py) reproduced the recorded [December 1 holdout](#2026-12-01--frozen-apollo-world-model-evaluation) from the frozen update-15,000 S1 checkpoint (`3f69d82c6a04`). All valid origins in each episode count, including terminal windows. Each prediction starts from one measured state and rolls out the applied actions without observing future states. Altitude uses the true endpoint. Phase labels distinguish ground origins, subsequent contact, non-descending origins, braking (airborne descent at the origin with a net increase in vertical velocity) and other descents. These labels only stratify the errors.
+
+Three random-control episodes per 50-episode split account for 86.18% and 86.52% of summed velocity error at 15 and 32 steps on development data. The three on the holdout account for 83.64% (816 of 17,539 windows) and 84.78% (765 of 16,689). At 15 steps, endpoints at least 10 m high averaged 0.423 m/s in the braking group, 0.903 in other descents and 7.577 for non-descending origins. The last group came from just three episodes. Random, scripted and hard-landing trajectories averaged 8.319, 0.072 and 0.089 m/s respectively across altitudes. No trajectory was excluded.
+
+**Heading sensitivity of the frozen neural S1.** Running `python reports/review-20261214/yaw_check.py` on the update-15,000 checkpoint rotated horizontal position, velocity and body orientation together about the target vertical. Body rates and applied controls stayed fixed. Replaying the ten random training episodes at +90° in the unmodified Apollo simulator preserved outcomes and all 2,401 observed velocities after coordinate alignment (maximum difference 0 m/s at observation precision). The neural model's mean velocity errors at 1 / 8 / 15 steps rose from 0.196 / 0.480 / 0.634 m/s to 0.778 / 5.964 / 10.954 m/s. All ten episodes worsened at 15 steps. Unrotated random development episodes (only three) averaged 0.862 / 6.587 / 12.107 m/s. The 17 scripted development episodes changed from 0.067 to 0.074 m/s at 15 steps. This paired diagnostic tests yaw sensitivity on existing simulator trajectories. It provides no new independent episodes or evidence yet for the effect of training with rotational symmetry.
+
+**Matched continuation.** Three runs started from the same frozen model, each with 1,500 Adam updates, initial learning rate 0.00005, cosine decay, 192 eight-step windows per batch and seed 31. The first 144 draws were shared. The remaining 48 used the original distribution, the ten original random episodes, or 100 new random episodes (seed 121401). The final update was fixed. Mixed evaluation used seeds 121411–121413, 50 episodes each. The data volume differs in the last arm.
+
+| Variant | Velocity at 15 / 32 steps (m/s) | Tilt at 15 steps | Terminal returns within tolerance | Panels passing W1 |
+| --- | ---: | ---: | ---: | ---: |
+| Frozen S1 | 0.584 / 1.134 | 1.417° | 132/150 | 0/3 |
+| Uniform continuation | 0.570 / 1.104 | 1.394° | 130/150 | 0/3 |
+| Repeat random | 0.576 / 1.114 | 1.414° | 132/150 | 0/3 |
+| New random | 0.540 / 1.057 | 2.017° | 116/150 | 0/3 |
+
+**Structured free flight.** The [regression model](../agent/src/mun_agent/airborne.py) uses a rigid-body prior, ten coefficients fitted by least squares on the original 200 simulator training episodes, body-rate products, rotation of the thrust axis and a fuel-dependent thrust term. Above the 10 m boundary it forecasts motion from the current model state and action. It keeps the frozen model near ground, for predicted ground crossings and for event and reward heads. It uses neither a simulator step call nor privileged vehicle telemetry during prediction. The structure and prior differ from the original neural model. This is a separate comparison from the matched neural training runs.
+
+The coefficients were recorded before generating **three further mixed panels** (121421–121423). Each has 30 hard-landing, 17 scripted and three random episodes. Metrics pool windows within each horizon. The original W1, W2, W4 and W5 criteria were checked separately on each panel.
+
+| Model | Position at 15 steps | Velocity at 15 / 32 steps | Tilt at 15 steps | W4 hits | W5 hits | Panels passing all four |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Frozen S1 | 0.516 m | 0.688 / 1.360 m/s | 1.477° | 148/150 | 137/150 | 0/3 |
+| Structured free flight | 0.022 m | 0.029 / 0.054 m/s | 0.113° | 148/150 | 139/150 | 3/3 |
+
+On a separate 100 random-control episodes (121424), velocity error fell from 10.587 to 0.038 m/s at 15 steps. The variant still failed W2, W4 and W5 (87/100 events and 82/100 terminal returns). A retrospective rerun on the original holdout reached 0.028 / 0.051 m/s and passed the four gates. The holdout informed the diagnosis, so the three new mixed panels provide the prospective comparison. No downstream policy was retrained on this model.
+
+### Archived KSP motion
+
+The comparison uses the archived A1 fallback (`0b7a3c9239e0`) and the same 12 nominal training flights as before. Fitting free flight directly on these 12 improved nominal velocity but worsened 15-step tilt in each of the three evaluation groups. We then added constant and throttle-dependent terms to the body angular increments. The fixed variant below includes those terms. The history variant also estimates two acceleration multipliers by regularized least squares on the current episode's preceding high-altitude transitions. At origin zero both equal one. Estimates remain fixed for each open-loop rollout. No controller actions, policy weights or requested starts are adjusted.
+
+| KSP archive | Flights | Windows at 15 / 32 | A1 velocity (m/s) | Fixed regression (m/s) | With past observations (m/s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Nominal | 40 | 12,605 / 11,925 | 0.158 / 0.356 | 0.087 / 0.269 | 0.090 / 0.273 |
+| Shifted | 30 | 7,646 / 7,136 | 0.578 / 1.187 | 0.602 / 1.266 | 0.237 / 0.558 |
+
+The nominal groups contain 15 original, ten expanded and 15 December 12–13 flights. The shifted groups contain nine flights each at thrust 0.80× and gravity 1.25×, then six each at thrust 0.75× and gravity 1.35×. At the latter two settings the 15-step means were 0.719 → 0.288 and 0.652 → 0.267 m/s from A1 to history. Across those 70 episodes, 15-step mean velocity error fell in 70/70 and 32-step error in 68/70. The fixed variant remains slightly better on nominal data. Prefix-truncation checks reproduced the estimates at steps 1, 15, 32, mid-episode and the penultimate action. An independent run of the packaged scorer matched all 84 group, horizon, model and metric cells within 0.000001.
+
+This is exploratory retrospective analysis with overlapping requested starts across controllers and some perturbations reusing training starts. The history model receives more past observations. Replay files were disjoint from fitting. The comparison measures position and velocity given recorded actions. It does not establish improved landing success, contact events or online performance.
+
+### Policy identity and additional simulation
+
+The seed-33 actor flown on the five December 8 nominal requests (`fc786f57b3d5`) reproduced 1,432/1,432 recorded actions exactly. All six actor tensors differ in the later P1 (`3bb24e6eb4e0`), which reproduced 0/1,432 within 0.000001 per action component. A new, alternating P1 versus MSanchor (`cebc8e8a8a63`) plan uses requested seeds 26121400–26121404. The offline verifier also reproduced the December 12–13 pilot (15 episodes, 4,663 actions). The SSH tunnel authenticated, but forwarding to both game ports timed out. No new flight was attempted.
+
+Using the [same reconstructed proxy](#matched-simulator-results), the archived 100-start panel gave seed-33 hits of 73 for the old policy, 79 for P1 and 99 for MSanchor. The fresh 300 starts (root 12142026, digest `2a58b7c6fc7c`) gave 217, 231 and 297. P1 and MSanchor differed on 66 requests, all in favor of MSanchor, at 7.91 kg more fuel on average. The following counts use the same 300 starts on each of the three trained seeds 31–33. The denominator is 900 per cell. All three policies were safe in all nominal runs at +0.055.
+
+| Variant | Hits by seed at +0.055 | Hits | Safe mean miss / worst miss | Total fuel | Hits at +0.075 | Hits at gravity 1.35× and +0.055 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| P1 | 284, 292, 231 | 807 | 2.942 / 9.727 m | 64.825 kg | 801 | 550 |
+| MSanchor | 297, 290, 297 | 884 | 2.439 / 6.286 m | 71.626 kg | 538 | 657 |
+| MSmix | 289, 288, 282 | 859 | 2.397 / 7.482 m | 65.354 kg | 691 | 570 |
+
+At +0.055 MSanchor gained 8.56 percentage points over P1 (paired 95% interval 6.44–10.67). MSmix gained 5.78 (3.78–7.78). The 20,000 bootstrap resamples shared start IDs across the fixed seeds. The interval excludes training-seed and transfer uncertainty. The ranking reverses at +0.075. The complete local grid contains 36,000 new simulations (ten weights, four environments, three plant bias settings and 300 starts) and 400 checks on the archived panel.
+
+### Repeating the December 14 checks
+
+Run from the repository root in the agent environment. The original study directory requires the archived simulator collections and selected S1. The collection utility uses the train seed namespace for both fitting and reserved evaluation. The scripts check actual reset seeds for overlap. Use new output directories for training and evaluation.
+
+```sh
+study=agent/runs/apollo-three-seed
+out=reports/apollo-reproduction
+python agent/scripts/diagnose_apollo_motion.py "$study" --output "$out/dev.json"
+python agent/scripts/diagnose_apollo_motion.py "$study" --split holdout --output "$out/holdout.json"
+python agent/scripts/apollo_replay_ablation.py "$study" "$out/continuation"
+python agent/scripts/evaluate_apollo_airborne.py "$study" "$out/airborne"
+python agent/scripts/evaluate_apollo_context.py reports/review-20261214/archives.json "$out/ksp.json"
+```
+
+The last command requires private KSP archives and a manifest containing `checkpoint`, `checkpoint_sha256`, `fit` and `evaluation`. Fit is a list and evaluation maps group names to lists. Each entry has `path`, `collection_sha256` and `replay_sha256`. The archive operator must check the original training split and initial-state overlap separately. Local policy checks use `python reports/review-20261214/audit.py` and `python reports/review-20261214/tables.py` with the December 12 proxy and locked selections. The offline-only flight check uses `PYTHONPATH=.:reports/opt1212/live python reports/review-20261214/flight33.py`. Private replays, checkpoints and generated outputs remain outside Git.
+
+The repository checks completed locally with 156 unittest, 66 simulator and 204 agent tests passing, four skipped in total. Installing the pinned kRPC client in the offline workflow reproduced a clean local run of 130 passes and 13 optional skips on each of Python 3.12.16 and 3.14.4. GitHub Actions has not run this local change.
+
 ## 2026-12-13 — Apollo policy optimization and fresh KSP pilot
 
 This exploratory study used code revision `5662e4e` on 12–13 December. The task settings and released policies are unchanged. P1 refers to the archived policy adapted with the nine-parameter body-frame residual model. The study compared it with MSanchor (multiscale fitting plus an action penalty) and MSmix (multiscale fitting plus physical randomization during training). See the [current interpretation](status.md#research-findings-and-limits) and the [offline verification instructions](#offline-verification-of-the-december-13-study).

@@ -480,6 +480,46 @@ A boundary exit is checked before airborne fuel exhaustion and timeout.
 `timeout` and `out_of_bounds` truncate it. Reward can be enabled per
 environment. Further steps raise `EpisodeDoneError` until the next reset.
 
+#### Fixed-step Apollo timing diagnostic
+
+For the batched client, pass `tick_sync=TickSync(physics_dt_s=0.02)` from
+`ksp_env.tick_sync` for one Apollo episode. A normal decision requires five
+20 ms increments. Each group checks that UT was still held on entry. The entry
+read shares a request with the next tick and, for the first group, the action.
+A failed check invalidates the attempt, even though the server may already
+have run the queued calls. Never score the partial trajectory.
+
+In the airborne fast path the client requests four intermediate timestamps
+and a final observation. When full telemetry is required, including during
+stabilization, it samples all five ticks in groups of two, two and one. A
+terminal observation stops scoring at that tick. One subsequent tick can
+already have been requested. A short nonterminal step or a time jump raises
+`TickError`. Pipeline reads share the step deadline and an incomplete reply
+closes the socket. Repeating `HoldTick` cannot refresh an existing hold in
+kRPC 0.7. The legacy `keep_tick_held=True` flag now raises before dispatch.
+
+Run the following from the repository root with both project packages installed.
+The first command runs offline. The second explicitly takes control of a paused
+Apollo flight, loads the registered base and runs one diagnostic. Use it only
+when the current flight can be discarded and there are no other clients.
+
+```sh
+python scripts/check_ksp_timing.py --checkpoint "$ACTOR"
+python scripts/check_ksp_timing.py --checkpoint "$ACTOR" --seed 26121410 --execute --out reports/timing-01
+```
+
+Use a fresh output directory. The runner checks the scene and nominal vehicle,
+records the request and weights in `plan.json`, writes per-group measurements in
+`trace.json` and summarizes them in `timing.json`. `client_gap_s` is the time
+between the end of one exchange and the start of the next. `exchange_s`
+includes encoding, network transit, server work and receiving the replies.
+Neither measures the server's hold duration directly. The runner tries to
+restore the registered paused base after a run. Verify `restored.json` even
+when the timing check fails. Exit code 2 means an infrastructure interruption.
+A physical outcome (exit 0) may be an unsuccessful landing. A connection loss
+or a new client can prevent restoration. In that case inspect the game before
+retrying. Keep historical flight plans tied to their original client hashes.
+
 ### Reset
 
 `reset(save_name=...)` loads a named save, waits for `game_state_loads` to

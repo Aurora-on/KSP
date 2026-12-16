@@ -2,7 +2,7 @@
 
 当前状态以 [`status.md`](status.md) 为准；任务数值以 [`configs/mun_landing.toml`](../configs/mun_landing.toml) 为准。本页只维护工作项和依赖，不重复维护状态表。
 
-- 最近核对日期为 2026-12-13。
+- 最近核对日期为 2026-12-16。
 - 范围：把主方法在 KSP 上跑通所需的工作。2×2 分组对比、RQ1/RQ2 和 RSSM 等对照实验不在本清单内；RQ3 泛化评估需要先确定扰动范围，也未列入。
 - 本清单是工作安排，不是决策记录。任务数值仍以 [任务契约](task-spec.md) 和 `configs/mun_landing.toml` 为准，其中的 `TBD` 须经团队决定后才能填写。
 
@@ -51,6 +51,15 @@ Apollo 构型已有质量、主惯量、推力、比冲、燃料容量与三轴 
 
 ## 世界模型与策略
 
+### D 方案续实验
+
+- [x] [核对暂停点](apollo-d-pause.md)，重放四个中断的训练任务，复核 33 个中间快照和全部 285 个历史快照。
+- [x] [五组离线策略对照与数据覆盖诊断](apollo-d-results-20261215.md)。记忆策略早期曲线仅作诊断，保留原定训练终点。
+- [x] 第二组完成 34 架，保留两个重试耗尽的空位。核对 12 架训练专用飞行并完成新旧数据对照。
+- [x] 第三组 36 架完成。锁定 14 种策略，完成 300 个独立标称起点的三种子评估。复核 Sq 唯一一次原仿真超速。
+- [x] **记忆策略触地安全修复、盲测与跨种子实机验证（`M-Interp`）**：定位幻觉地面缓冲与固定步接触棘轮根因并合入 Fix-A/B（[`safe_descent.py`](../agent/src/mun_agent/safe_descent.py)）与 `HistoryPolicy`（[`history.py`](../agent/src/mun_agent/history.py)）；完成 58,050 局封签盲测（原仿真 `900/900`、R12+R18 `1,800/1,800`、未见 150 起点四轴 OOD `3,576/3,600` 零坠毁）及 `M01–M09` 跨三种子实机探路（`9/9` 安全入靶，含重力 `1.35×` `3/3`、推力 `0.75×` `3/3`）。[12 月 16 日报告](apollo-memory-transfer-20261216.md)
+- [ ] **同起点配对高重力对照与实机质量/惯量 OOD 闭环**：优先用盲测高重力 450/450 零坠毁的 `FCV` 在 `261215301/304/307` 上补飞 3 架同起点实机对照（对比 `M02/M05/M08`）；随后制作实机质量/惯量变体存档完成 RQ3 四轴实机验证，并补齐离线同预算 RQ2 消融。[已有证据与局限](status.md#research-findings-and-limits)
+
 ### 已完成的模拟器和交接工作
 
 - [x] **冻结可决定的任务数值并留下记录**。沿用 S3 的初态分布、10 Hz、90 s、触地上限（2 m/s、10°、0.2 rad/s）、连续稳定 5 s 和 5 m 靶区。质量和惯量只作诊断。[正式配置](../configs/mun_landing.toml) · [决策记录](nominal-task-decisions.md)
@@ -62,7 +71,10 @@ Apollo 构型已有质量、主惯量、推力、比冲、燃料容量与三轴 
 
 ### 现在可以推进
 
-- [ ] **诊断 Apollo 世界模型的中程误差。** 可直接使用现有模拟器开发回放，按高度及制动阶段排查 15 步和 32 步速度误差。
+- [x] **诊断 Apollo 世界模型的中程误差。** 完成按控制器、高度、制动与接触阶段分解，比较等预算续训与高空回归模型。[模拟器新回放](validation.md#source-simulator-motion)
+- [x] **核验历史 KSP 回放上的预测误差。** 对照 A1、固定回归和利用历史观测的预测。[回放核对](validation.md#archived-ksp-motion)
+- [x] **比较 A、D 世界模型训练出的策略。** 两组均完成三种子复训。新增 300 个模拟器起点上，两组均全部安全入靶，D 的平均偏差少 0.19 m，耗料多 6.30 kg。[配对实验](validation.md#simulator-policy-results)
+- [x] **复核随机控制下的触地和终止误判。** 在 200 条纯随机模拟器轨迹上，D 的条件单步高度预测定位了全部 115 次触地，终止分类仅识别 88 次坠毁。两组均无安全样本。[复核结果](validation.md#random-controls-with-frozen-a-and-d)
 - [ ] **确定正式实验预算与数据划分。** 回放读写、策略执行入口和四组离线演练已实现。正式对照前需要统一各组更新预算，确定初态库规模、游戏交互预算和独立划分。
 
 ### 待样例交付或游戏端执行
@@ -74,6 +86,7 @@ Apollo 构型已有质量、主惯量、推力、比冲、燃料容量与三轴 
 - [x] **推进实机策略适配（A2 / 2×2 实机评测）**：已定位非对称质心/推力俯仰偏置根因，在严格隔离的 `fixed_33`（12 飞）数据上完成 `Arm A/B/C/D` 及消融对照的实机 `seed=2026` 与单轴 OOD 评测（新增 37 飞，累计 82 飞）；9 参数本体残差世界模型适配策略 `arm_D_body_res_u50` 在未见 6DOF `seed=2026` 达成 **5/5（100%）安全入靶**（均值 `3.44 m`、耗油 `66.20 kg`、回报 `85.09`）。[验证记录](validation.md#2026-12-08--phase-2-live-ksp-22-and-a2-policy-adaptation-37-additional-flights-82-cumulative)
 - [x] **沉淀工程化与多种子扩大验证**：已将 `BodyResidualWorldModel` 适配器与高 RTT `BatchedKSPEnv` 合入主代码库并补齐离线单测（159 unittest + 264 pytest 全绿）；完成 3 种子 RQ1/RQ2/RQ3（50 起点四轴 OOD + 独立 20 起点验证选模）及新增 37 飞 0 设施错误实机验证（累计 **119 飞**，3 种子未见 6DOF `15/15` 安全入靶、扩展 10 起点 `9/10` 入靶、极限推力 `0.75×` `3/3` 入靶）。[验证记录](validation.md#2026-12-10--p0-upstreaming-and-p1-3-seed-rq1rq2rq3-study-37-additional-live-ksp-flights-119-cumulative)
 - [x] **完成本轮优化对照和 KSP 复验。** 比较世界模型损失、想象长度、学习率、动作约束和物理参数随机化，并对照原策略核验两份候选权重。[模拟器实验](validation.md#matched-simulator-results) · [游戏试飞](validation.md#ksp-pilot-on-five-new-requested-starts)
-- [ ] **统一种子 33 的权重。** 先按哈希区分旧试飞版和后续模拟器评估版，再用同一份 P1 权重与 MSanchor 在新起点配对复验。[版本核对](validation.md#cumulative-live-flight-audit-through-13-december)
+- [x] **区分种子 33 的两个权重版本。** 已核对哈希、历史动作及同起点模拟结果。[版本核对](validation.md#policy-identity-and-additional-simulation)
+- [ ] **完成种子 33 的 KSP 配对试飞。** 游戏端恢复后，按锁定顺序交替试飞 P1 与 MSanchor。保留实际初态、失败及设施错误。
 - [ ] **扩大精度、耗料和泛化复验。** 固定 P1 与 MSmix 的权重，在独立起点交替安排试飞，分别报告入靶率、最差落点和总耗料。优先复验高重力条件，再核验质量和惯量的游戏测试方法。[已有证据与局限](status.md#research-findings-and-limits)
 - [ ] **团队决议与最终交付（P2 / P3）**：冻结 `configs/mun_landing.toml` 剩余 `TBD` 并按验收结果翻转 ready 标记，随后制作最终论文图表与 Release 复现归档。

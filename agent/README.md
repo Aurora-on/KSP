@@ -27,6 +27,8 @@ python -m pip check
 python -m pytest agent/tests -q
 ```
 
+D 方案的离线响应拟合、整段下降训练和逐帧复核见 [Apollo D 迁移实验复现说明](../docs/apollo-d-transfer.md)。因果历史策略（`mun_agent.history`、`HistoryPolicy` 支持 `temporal_version=1/2`）与 Fix-A/B 安全下降及连续域随机化模块（`mun_agent.safe_descent`）的盲测与实机结果见 [12 月 16 日因果记忆迁移报告](../docs/apollo-memory-transfer-20261216.md)。
+
 ## 在 Apollo 上从训练到游戏运行
 
 [Apollo S3 策略与同种子克隆交接包](https://github.com/Aurora-on/KSP/releases/tag/apollo-s3-pure-20261202-v1)包含 `s3-2pt-seed33-r16.pt` 和 `bc-seed33.pt`，分别对应种子 33 第 16 轮的策略和该种子开始在线训练前的行为克隆。包内提供固定初态清单、使用说明和 SHA-256 校验值。
