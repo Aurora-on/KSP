@@ -2,6 +2,35 @@
 
 This page records measured evidence only. Current task values are in [`configs/mun_landing.toml`](../configs/mun_landing.toml), decisions in [`nominal-task-decisions.md`](nominal-task-decisions.md), and current status in [`status.md`](status.md).
 
+## 2026-12-16 — Live KSP 1.12.5 paired Plan B verification (Stage 7, 18 flights)
+
+Executed 9/9 planned same-request paired evaluations (`18` completed live flights; `21` reset claims with `3` pre-policy reset-envelope rejections cleanly switched to pre-registered reserve starts at zero policy calls) on the nominal Apollo base (`Mun landing-apollo-candidate-140p5-100m-legs`, `46` parts, `4858.5 kg`) using frozen `u240` checkpoints across seeds `31/32/33`. Local sealed records live under ignored `reports/closure-20261216/stage7-live-plan-b/` (preceded by the Stage 5 single-slot reset stop `reports/closure-20261216/stage5-live-p0-p1/` and offline Stage 6 reset-calibration study `reports/closure-20261216/stage6-reset-calibration/`).
+
+- **Safety, timing & replay integrity:** `18/18` safe landings (`14/18` safe and first-touch within `5 m`; `14/18` settled within `5 m`), max touchdown speed `1.522 m/s`, `0` damaged parts, `0` broken legs, `0` air-saturated frames, max tick error `1.82e-14 s`, and `max_action_error = 0.0` across `5,434` control steps (`27,130` physics frames). Independent post-batch base restoration and `18,581` prior protected file digests verified unchanged.
+- **Combined with `M01–M09` (9 flights) and `F01–F03` (3 flights):** `30` audited live KSP 1.12.5 flights (`8,866` control steps, `44,272` physics frames, `0` damage, `0.0` replay error); `M-Interp` achieved `15/15` (`100%`) safe in target across nominal (`3/3`), `gravity 1.35×` (`6/6`), and `thrust 0.75×` (`6/6`) with `2.15 m` mean first-touch error (`max 3.86 m`), `1.15 m/s` mean speed (`max 1.47 m/s`), and `74.35 kg` mean total fuel.
+
+| Paired group | Condition | Policy | Safe in target | Mean first-touch err (m) | Max err (m) | Mean speed (m/s) | Mean fuel (kg) | Paired Δ err |
+| --- | --- | --- | :---: | ---: | ---: | ---: | ---: | ---: |
+| `N31–N33` | Nominal (6-flight budget, `1,929` transitions) | `D6` (Pretrain + Imagine) | **3/3** | **2.12** | **3.02** | **0.95** | **79.45** | **−4.45 m** |
+| | | `C6` (Pretrain + Replay) | 0/3 | 6.57 | 7.71 | 0.97 | 80.20 | |
+| `G31–G33` | `gravity 1.35×` (same-DR paired) | `M-Interp` (Causal EMA) | **3/3** | **1.98** | **2.54** | **1.19** | 83.84 | **−3.19 m** (3/3 wins) |
+| | | `Static-Interp` (memoryless) | 2/3 | 5.17 | 5.84 | 1.33 | **77.86** | (`+5.98 kg` fuel) |
+| `T31–T33` | `thrust 0.75×` (DR type paired) | `M-Interp` (Continuous DR) | **3/3** | **1.98** | **2.54** | 1.18 | 63.81 | −0.37 m |
+| | | `LR10` (Binary DR) | **3/3** | 2.36 | 3.73 | **1.15** | **63.27** | (`+0.54 kg` fuel) |
+
+## 2026-12-16 — Offline P0 controlled 2×2 memory factorial & P1 sample-budget curve (Stage 4, 123,300 evals)
+
+Fresh-start offline evaluation on untouched Panel A (`300` starts × `3` seeds: `n=900` native, `n=1,800` R12+R18) and Panel B (`150` starts × `3` seeds: `n=3,600` 4-axis OOD strictly outside the training DR box, plus `n=1,350` 3-tier pitch bias), `10,000`-bootstrap 95% CIs clustered by start (`reports/closure-20261216/stage4-p0-p1-offline/`, `0` live KSP flights).
+
+- **P0 controlled 2×2 factorial (`Memory × DR`, fixed `u240`, identical `7,680` training starts / `240` updates / Fix-A/B; static `19,460` trainable params vs EMA `22,532` trainable + `3,024` frozen encoder):**
+  - `Static-Binary`: `68.61%` `[64.58, 72.39]` (`2,470/3,600`, `26` overspeed, `4.04 m`, `64.60 kg`).
+  - `Static-Interp`: `65.08%` `[60.97, 69.14]` (`2,343/3,600`, `17` overspeed, `4.12 m`, `66.23 kg`; continuous DR change `−3.53 pp [−5.39, −1.69]`).
+  - `LR10` (EMA + Binary DR): `98.31%` `[97.75, 98.81]` (`3,539/3,600`, `0` overspeed, `2.18 m`, `72.02 kg`).
+  - **`M-Interp` (EMA + Continuous DR):** **`99.69%`** `[99.47, 99.89]` (`3,589/3,600`, `0` overspeed, `1.90 m`, `71.00 kg`; continuous DR change `+1.39 pp [+0.92, +1.89]`, `−1.02 kg` fuel).
+  - Same-distribution memory gain (`M-Interp − Static-Interp`): **`+34.61 pp [+30.58, +38.72]`** (`1,246` wins vs `0` losses across `3,600` paired rollouts; `+99.56 pp` at `+0.075 rad/s²` pitch bias, `450/450` vs `2/450`). On `3,583` mutually safe pairs: `−2.22 m` mean error, `−2.98 m` worst-10% tail, `−0.18 m/s` speed, `+4.85 kg [4.78, 4.91]` fuel. Positive `Memory × DR` interaction: **`+4.92 pp [+3.14, +6.75]`**. Muting EMA at test time drops `M-Interp` to `90.58%` (`−9.11 pp`).
+- **P1 sample-budget scaling (`0, 3, 6, 9, 12` KSP flights = `0, 964, 1,929, 2,867, 3,818` transitions, fixed `u240`, `n=1,800` R12+R18):** `A/B` (scratch) stayed `0/1,800` safe at all budgets; `C` (Pretrain + Replay) reached `3.06%, 6.44%, 10.39%, 11.39%, 9.94%` (`100%` safe); `D` (Pretrain + Adapted-WM Imagine) reached **`3.06%, 63.67%, 91.28%, 97.44%, 97.89%`** (`+80.89 pp` vs `C` at 6 flights, `+87.94 pp` at 12 flights), while native accuracy of memoryless `D` dropped from `899/900` to `0/900`.
+- **Parity audit note:** P0 single-env parity passed `72/72` (`max diff 9.99e-7`); P1 pretrained `C/D` passed `180/180`. Among random-init failing `A/B` runs, `49/164` crashed/OOB rollouts showed up to `1.01e-4 m` float32 batch-vs-single roundoff with `0` status/step mismatches; all replay action checks matched at `0.0`.
+
 ## 2026-12-16 — Apollo I/W OOD variant mass and inertia measurements
 
 Loaded three local saves in the running KSP 1.12.5 / kRPC 0.7.0 instance with
